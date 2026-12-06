@@ -158,12 +158,15 @@ export class VehicleQueue {
    * Deterministic tie-break by vehicleId.
    *
    * @param {import('./junctionConfig.js').JunctionConfig} config
+   * @param {string[]} [suppressedIds]
    * @returns {{ entry: QueueEntry, phase: import('./junctionConfig.js').PhaseConfig } | null}
    */
-  findOldestEmergency(config) {
+  findOldestEmergency(config, suppressedIds = []) {
+    const suppressed = new Set(suppressedIds);
     let oldest = null;
     for (const entry of this.entries.values()) {
       if (entry.vehicleType !== VEHICLE_TYPE.EMERGENCY) continue;
+      if (suppressed.has(entry.vehicleId)) continue;
       const phase = findPhaseByDirection(config, entry.direction);
       if (!phase) continue;
       if (
