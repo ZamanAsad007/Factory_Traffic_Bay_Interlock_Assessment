@@ -21,3 +21,8 @@ This file records AI assistance used across development phases for transparency 
 - Added SQLite WAL connection and migration runner (`server/src/infrastructure/db.js`).
 - Created schema (`001_initial_schema.sql`) and append-only audit log triggers (`002_audit_triggers.sql`).
 - Implemented transactional `SqliteRepository` (`server/src/infrastructure/sqliteRepository.js`) and persistence/rollback tests.
+
+## Phase 4 (`feat/idempotent-telemetry-ingestion`)
+- Added pure sequence ordering rules (`server/src/domain/telemetryOrdering.js`).
+- Added Zod telemetry payload validation schema (`server/src/transport/http/schemas/telemetrySchema.js`) and application errors (`server/src/application/errors.js`).
+- Implemented `TelemetryService` (`server/src/application/telemetryService.js`) with event_id deduplication, out-of-order stale rejection, and queue floor tests.
