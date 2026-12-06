@@ -707,6 +707,9 @@ function handleTimerStage(state, ctx) {
   }
 
   if (state.stage === STAGES.ALL_RED) {
+    if (!isActualAllRed(state.actualSignals, config)) {
+      return { state, effects: [], audit: [] };
+    }
     if (now - state.stageConfirmedAt < config.timings.allRedMs) {
       return { state, effects: [], audit: [] };
     }
