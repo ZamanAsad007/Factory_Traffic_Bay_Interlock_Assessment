@@ -1,0 +1,11 @@
+{
+  "name": "@factory-interlock/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "echo 'web app scaffold pending Phase 9'",
+    "build": "echo 'web build pending Phase 9'",
+    "test": "echo 'web tests pending Phase 9'"
+  }
+}
