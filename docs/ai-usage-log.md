@@ -65,3 +65,9 @@ This file records AI assistance used across development phases for transparency 
 - Added server-side filterable `AuditHistoryTable.jsx` (event type, direction, mode, limit, cursor pagination, loading skeletons).
 - Added `JunctionSwitcher.jsx` and `CreateJunctionModal.jsx` (multi-phase builder, 3-arm preset, timing config) allowing creation and live switching of junctions.
 - Enhanced `ErrorBanner.jsx`, `CreateJunctionModal.jsx`, and `OperatorConsole.jsx` to surface rejected commands, Zod validation details, and loading skeletons clearly.
+
+
+## Phase 12 (`feat/crash-recovery-boot-protocol-and-fuzz-verification`)
+- Implemented `BOOT_RECOVERY` reducer path (`stateMachine.js`), `bootRecovery.js`, and automatic `hydrateFromRepo` recovery forcing `ALL_RED` + ACK gate while abandoning `PENDING` commands and clearing `MANUAL` locks (`Section 5.12`).
+- Added crash-recovery tests (`crashRecovery.test.js`) simulating mid-YELLOW, mid-ALL_RED, DEGRADED, and silent-controller restarts.
+- Added seeded 10,000-event invariant fuzz test (`invariantsFuzz.test.js`) and helper CLI scripts (`scripts/stress-test.mjs`, `scripts/simulate-crash.mjs`).
