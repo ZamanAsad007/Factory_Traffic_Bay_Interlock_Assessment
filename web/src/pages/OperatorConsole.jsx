@@ -1,6 +1,7 @@
 import { ErrorBanner } from '../components/ErrorBanner.jsx';
 import { IntersectionSvg } from '../components/IntersectionSvg.jsx';
 import { QueuePanel } from '../components/QueuePanel.jsx';
+import { SimulationPanel } from '../components/SimulationPanel.jsx';
 import { StatusBar } from '../components/StatusBar.jsx';
 import { useJunctionPolling } from '../hooks/useJunctionPolling.js';
 import { useUi } from '../state/UiContext.jsx';
@@ -53,7 +54,10 @@ export function OperatorConsole() {
           <StatusBar snapshot={snapshot} clockOffsetMs={clockOffsetMs} />
           <div className="main-grid">
             <IntersectionSvg snapshot={snapshot} />
-            <QueuePanel snapshot={snapshot} />
+            <div className="sim-stack">
+              <SimulationPanel snapshot={snapshot} isBackendOffline={isBackendOffline} />
+              <QueuePanel snapshot={snapshot} />
+            </div>
           </div>
         </>
       )}

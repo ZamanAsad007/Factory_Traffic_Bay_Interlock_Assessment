@@ -53,3 +53,9 @@ This file records AI assistance used across development phases for transparency 
 - Scaffolded React + Vite + `@tanstack/react-query` Operator Console (`web/`).
 - Implemented `useJunctionPolling` with 1s snapshot polling, server-time offset countdowns, and automatic offline/recovery error banner (`ErrorBanner.jsx`).
 - Built `IntersectionSvg.jsx` displaying desired vs. actual signals with mismatch highlighting, `StatusBar.jsx` (mode badge, controller status, stage countdown), and `QueuePanel.jsx`.
+
+
+## Phase 10 (`feat/operator-console-simulation-panel-and-stress-test`)
+- Added vehicle arrival/clearance and emergency dispatch controls (`SimulationPanel.jsx`, `useConsoleMutations.js`).
+- Added manual override controls, controller simulator (`AUTO`/`MANUAL_ACK`, `ACK`, `NACK`, `OFFLINE`, 4s delayed ACK, divergence simulation), and 1-click 5-event `Promise.allSettled` Concurrent Stress Test.
+- Added pending mutation states and disabled button guards during clearances, `AWAITING_ACK`, `EMERGENCY`, and `DEGRADED`.
