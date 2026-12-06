@@ -4,8 +4,18 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "echo 'web app scaffold pending Phase 9'",
-    "build": "echo 'web build pending Phase 9'",
-    "test": "echo 'web tests pending Phase 9'"
+    "dev": "vite --port 5173",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vite build"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5.69.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "vite": "^6.2.0"
   }
 }
