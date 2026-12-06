@@ -1,3 +1,4 @@
+import { MODES, STAGES, STAGE_STATUS } from './constants.js';
 import { VehicleQueue } from './vehicleQueue.js';
 
 /**
@@ -123,4 +124,104 @@ export function pickBestPhaseOverall(queues, now, config) {
   if (nonEmpty.length === 0) return config.phases[0].id;
   nonEmpty.sort(comparePhaseScores);
   return nonEmpty[0].phaseId;
+}
+
+/**
+ * Deterministic scheduler decision while GREEN in AUTOMATIC mode (Section 5.6).
+ *
+ * 1. Emergency waiting in another phase -> SWITCH immediately (ignores minGreenMs).
+ * 2. elapsedGreen < minGreenMs -> STAY.
+ * 3. Nobody waiting in other phases -> STAY (prevents idle flapping).
+ * 4. elapsedGreen >= maxGreenMs and someone waits elsewhere -> SWITCH to best other phase.
+ * 5. Best other phase has starvationActive or score(best) > score(active) + switchMargin -> SWITCH.
+ * 6. Otherwise STAY.
+ *
+ * @param {import('./stateMachine.js').JunctionState} state
+ * @param {VehicleQueue | Array<import('./vehicleQueue.js').QueueEntry>} queues
+ * @param {number} now
+ * @param {import('./junctionConfig.js').JunctionConfig} config
+ * @returns {{ action: 'STAY' | 'SWITCH', reason: string, targetPhase: string | null, scores: PhaseScore[] }}
+ */
+export function decideNext(state, queues, now, config) {
+  if (
+    state.mode !== MODES.AUTOMATIC ||
+    state.stage !== STAGES.GREEN ||
+    state.stageStatus !== STAGE_STATUS.CONFIRMED ||
+    state.stageConfirmedAt == null
+  ) {
+    return {
+      action: 'STAY',
+      reason: 'NOT_ELIGIBLE',
+      targetPhase: state.activePhase,
+      scores: [],
+    };
+  }
+
+  const q = ensureQueue(queues);
+  const scores = scoreAllPhases(state, q, now, config);
+
+  const emergency = q.findOldestEmergency(config);
+  if (emergency && emergency.phase.id !== state.activePhase) {
+    return {
+      action: 'SWITCH',
+      reason: 'EMERGENCY_PREEMPT',
+      targetPhase: emergency.phase.id,
+      scores,
+    };
+  }
+
+  const elapsedGreen = now - state.stageConfirmedAt;
+  if (elapsedGreen < config.timings.minGreenMs) {
+    return {
+      action: 'STAY',
+      reason: 'MIN_GREEN',
+      targetPhase: state.activePhase,
+      scores,
+    };
+  }
+
+  const bestOther = pickBestOtherPhase(scores, state.activePhase);
+  if (!bestOther) {
+    return {
+      action: 'STAY',
+      reason: 'NO_OTHER_DEMAND',
+      targetPhase: state.activePhase,
+      scores,
+    };
+  }
+
+  if (elapsedGreen >= config.timings.maxGreenMs) {
+    return {
+      action: 'SWITCH',
+      reason: 'MAX_GREEN',
+      targetPhase: bestOther.phaseId,
+      scores,
+    };
+  }
+
+  const activeScore = scores.find((s) => s.phaseId === state.activePhase);
+  if (bestOther.starvationActive) {
+    return {
+      action: 'SWITCH',
+      reason: 'STARVATION_GUARD',
+      targetPhase: bestOther.phaseId,
+      scores,
+    };
+  }
+
+  if (bestOther.score > (activeScore?.score ?? 0) + config.scoring.switchMargin) {
+    return {
+      action: 'SWITCH',
+      reason: 'HIGHER_SCORE',
+      targetPhase: bestOther.phaseId,
+      scores,
+    };
+  }
+
+  return {
+    action: 'STAY',
+    reason: 'HYSTERESIS_HOLD',
+    targetPhase: state.activePhase,
+    scores,
+  };
 }
