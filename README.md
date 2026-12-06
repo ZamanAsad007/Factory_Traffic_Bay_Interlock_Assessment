@@ -43,6 +43,22 @@ Each junction owns a `JunctionActor` with an in-memory FIFO mailbox and a single
 enqueue -> dequeue -> reduce(pure) -> SQLite transaction (state + queues + tracks + dedup + audit) -> run effects -> resolve
 ```
 
+```mermaid
+flowchart LR
+    UI["Operator Console (React, 1s Poll)"] -->|REST /api| HTTP["Express Transport (Zod + Error Envelope)"]
+    EXT["Telemetry / Controller Clients"] -->|POST /api| HTTP
+    HTTP --> JM["JunctionManager & telemetryService"]
+    JM -->|"enqueue()"| ACT["JunctionActor (Per-Junction FIFO Mailbox)"]
+    TIM["Timers (STAGE / TICK / ACK_TIMEOUT)"] -->|"enqueueEvent()"| ACT
+    PLC["SimulatedController (ACK / NACK / OFFLINE)"] -->|"enqueueEvent()"| ACT
+
+    ACT -->|"1. reduce(state, event, ctx)"| DOM["Pure Domain Engine (FSM, Scheduler, Policies, Invariants)"]
+    DOM -->|"new state + effects + audit"| ACT
+    ACT -->|"2. Atomic SQLite WAL Tx"| DB[("SQLite WAL (state, queues, tracks, dedup, audit_log)")]
+    ACT -->|"3. Run side-effects after commit"| TIM
+    ACT -->|"3. Send command after commit"| PLC
+```
+
 - **Timers never mutate state directly:** timer callbacks only enqueue events (`TIMER_STAGE`, `TIMER_TICK`, `TIMER_ACK_TIMEOUT`, `TIMER_MANUAL_EXPIRY`, `TIMER_EMERGENCY_MAX_HOLD`) into the junction's actor.
 - **Persist-then-act:** SQLite commits before any controller command or timer side-effect runs, ensuring persistence is always at least as new as anything sent to the controller.
 - **Database backstops:** `event_id` primary key on `processed_events`, `command_id` primary key on `processed_commands`, optimistic `version` check on `junction_state`, and SQLite `BEFORE UPDATE` / `BEFORE DELETE` triggers enforcing an immutable `audit_log`.
@@ -51,6 +67,43 @@ enqueue -> dequeue -> reduce(pure) -> SQLite transaction (state + queues + track
 ---
 
 ## 2. Scheduling & State Machine
+
+```mermaid
+stateDiagram-v2
+    [*] --> ALL_RED: bootstrap or BOOT_RECOVERY (actualSignals = null)
+
+    state ALL_RED {
+        AR_Wait: AWAITING_ACK
+        AR_Conf: CONFIRMED (starts allRedMs timer if not DEGRADED)
+        [*] --> AR_Wait
+        AR_Wait --> AR_Conf: CONTROLLER_REPORT ACK (all RED)
+    }
+
+    state GREEN {
+        G_Wait: AWAITING_ACK
+        G_Conf: CONFIRMED (starts TICK / EMERGENCY_MAX_HOLD)
+        [*] --> G_Wait
+        G_Wait --> G_Conf: CONTROLLER_REPORT ACK
+    }
+
+    state YELLOW {
+        Y_Wait: AWAITING_ACK
+        Y_Conf: CONFIRMED (starts yellowMs timer)
+        [*] --> Y_Wait
+        Y_Wait --> Y_Conf: CONTROLLER_REPORT ACK
+    }
+
+    ALL_RED --> GREEN: TIMER_STAGE (allRedMs elapsed, actual ALL_RED, mode != DEGRADED)
+    GREEN --> YELLOW: TIMER_TICK switch, Emergency, or Manual Green
+    YELLOW --> ALL_RED: TIMER_STAGE (yellowMs elapsed)
+
+    ALL_RED --> DEGRADED: ACK_TIMEOUT / NACK / OFFLINE / DIVERGENCE / INVARIANT_VIOLATION
+    GREEN --> DEGRADED: ACK_TIMEOUT / NACK / OFFLINE / DIVERGENCE / INVARIANT_VIOLATION
+    YELLOW --> DEGRADED: ACK_TIMEOUT / NACK / OFFLINE / DIVERGENCE / INVARIANT_VIOLATION
+
+    DEGRADED: mode = DEGRADED (stage = ALL_RED, all signals RED)
+    DEGRADED --> ALL_RED: RETURN_TO_AUTOMATIC (controller.status != OFFLINE)
+```
 
 ### Hard Safety Invariants (`invariants.js`)
 Every transition returned by `reduce()` passes through `assertSafeTransition`:
