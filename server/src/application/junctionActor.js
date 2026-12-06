@@ -2,6 +2,7 @@ import { EFFECTS, EVENTS, STAGES, TIMER_KINDS } from '../domain/constants.js';
 import { getConfiguredDirections } from '../domain/junctionConfig.js';
 import { reduce } from '../domain/stateMachine.js';
 import { VehicleQueue } from '../domain/vehicleQueue.js';
+import { ConflictError, ValidationError } from './errors.js';
 import { processTelemetryForJunction } from './telemetryService.js';
 
 const TIMER_KIND_TO_EVENT = Object.freeze({
@@ -161,7 +162,57 @@ export class JunctionActor {
     return this.enqueue(() => this._applyDomainEvent(event));
   }
 
-  _applyDomainEvent(event) {
+  /**
+   * Enqueue an operator command (MANUAL_GREEN_REQUEST | RETURN_TO_AUTOMATIC)
+   * with optional client-supplied `command_id` idempotency.
+   *
+   * @param {Object} commandPayload
+   */
+  enqueueCommand(commandPayload) {
+    return this.enqueue(() => {
+      if (commandPayload.command_id) {
+        const existing = this.repo.getProcessedCommand(commandPayload.command_id);
+        if (existing) {
+          if (existing.junctionId !== this.config.id) {
+            throw new ConflictError(
+              `command_id "${commandPayload.command_id}" was already used on another junction`,
+              'COMMAND_ID_CONFLICT',
+            );
+          }
+          const outcome = { ...existing.outcome, idempotent_replay: true };
+          if (outcome.accepted === false) {
+            if (outcome.code === 'VALIDATION_ERROR') {
+              throw new ValidationError(outcome.message, outcome.details || {});
+            }
+            throw new ConflictError(outcome.message, outcome.code, outcome.details || {});
+          }
+          return { outcome, snapshot: this.getSnapshot() };
+        }
+      }
+
+      const eventType =
+        commandPayload.type === 'MANUAL_GREEN_REQUEST'
+          ? EVENTS.COMMAND_MANUAL_GREEN
+          : EVENTS.COMMAND_RETURN_TO_AUTOMATIC;
+
+      const res = this._applyDomainEvent(
+        { ...commandPayload, type: eventType },
+        { processedCommandId: commandPayload.command_id ?? null },
+      );
+
+      const outcome = res.outcome ?? { accepted: true, status: 'APPLIED' };
+      if (outcome.accepted === false) {
+        if (outcome.code === 'VALIDATION_ERROR') {
+          throw new ValidationError(outcome.message, outcome.details || {});
+        }
+        throw new ConflictError(outcome.message, outcome.code, outcome.details || {});
+      }
+
+      return { outcome, snapshot: this.getSnapshot() };
+    });
+  }
+
+  _applyDomainEvent(event, { processedCommandId = null } = {}) {
     const now = this.clock.now();
     const prevState = this.state;
 
@@ -174,8 +225,9 @@ export class JunctionActor {
 
     const stateChanged = reduced.state.version !== prevState.version;
     const hasAudit = reduced.audit.length > 0;
+    const shouldSaveCommand = Boolean(processedCommandId && reduced.outcome);
 
-    if (stateChanged || hasAudit) {
+    if (stateChanged || hasAudit || shouldSaveCommand) {
       const prevPending = prevState.controller?.pendingCommandId ?? null;
       const nextPending = reduced.state.controller?.pendingCommandId ?? null;
 
@@ -208,6 +260,9 @@ export class JunctionActor {
         junctionId: this.config.id,
         expectedVersion: prevState.version,
         nextState: stateChanged ? reduced.state : null,
+        processedCommand: shouldSaveCommand
+          ? { commandId: processedCommandId, outcome: reduced.outcome }
+          : null,
         resolveCommand,
         newCommand,
         auditEntries: reduced.audit,

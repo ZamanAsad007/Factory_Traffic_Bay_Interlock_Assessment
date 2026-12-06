@@ -74,6 +74,12 @@ export class SqliteRepository {
       insertProcessedEvent: db.prepare(
         'INSERT INTO processed_events (event_id, junction_id, outcome, received_at) VALUES (?, ?, ?, ?)',
       ),
+      getProcessedCommand: db.prepare(
+        'SELECT command_id, junction_id, outcome_json, created_at FROM processed_commands WHERE command_id = ?',
+      ),
+      insertProcessedCommand: db.prepare(
+        'INSERT INTO processed_commands (command_id, junction_id, outcome_json, created_at) VALUES (?, ?, ?, ?)',
+      ),
       insertControllerCommand: db.prepare(
         `INSERT INTO controller_commands (command_id, junction_id, desired_json, status, sent_at, resolved_at)
          VALUES (?, ?, ?, ?, ?, NULL)`,
@@ -210,6 +216,7 @@ export class SqliteRepository {
     queueDeletes = [],
     trackUpdates = [],
     processedEvent = null,
+    processedCommand = null,
     abandonPendingCommands = false,
     resolveCommand = null,
     newCommand = null,
@@ -258,6 +265,15 @@ export class SqliteRepository {
         );
       }
 
+      if (processedCommand) {
+        this.stmts.insertProcessedCommand.run(
+          processedCommand.commandId,
+          junctionId,
+          JSON.stringify(processedCommand.outcome),
+          now,
+        );
+      }
+
       if (abandonPendingCommands) {
         this.stmts.abandonPendingCommands.run(now, junctionId);
       }
@@ -298,6 +314,21 @@ export class SqliteRepository {
     });
 
     return tx();
+  }
+
+  /**
+   * Look up an already-processed operator command by client command_id.
+   * @param {string} commandId
+   */
+  getProcessedCommand(commandId) {
+    const row = this.stmts.getProcessedCommand.get(commandId);
+    if (!row) return null;
+    return {
+      commandId: row.command_id,
+      junctionId: row.junction_id,
+      outcome: JSON.parse(row.outcome_json),
+      createdAt: row.created_at,
+    };
   }
 
   /**

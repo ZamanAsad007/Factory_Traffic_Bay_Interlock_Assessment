@@ -2,7 +2,8 @@ import { EFFECTS, EVENTS, MODES, STAGES, STAGE_STATUS, TIMER_KINDS } from '../do
 import { validateJunctionConfig } from '../domain/junctionConfig.js';
 import { bootstrapJunctionState } from '../domain/stateMachine.js';
 import { JunctionExistsError } from '../infrastructure/sqliteRepository.js';
-import { ConflictError, NotFoundError } from './errors.js';
+import { parseJunctionCommand } from '../transport/http/schemas/commandSchema.js';
+import { ConflictError, NotFoundError, ValidationError } from './errors.js';
 import { JunctionActor } from './junctionActor.js';
 
 export class JunctionManager {
@@ -201,6 +202,25 @@ export class JunctionManager {
       result: report.result,
       reportedSignals: report.reportedSignals,
     });
+  }
+
+  /**
+   * Validate and dispatch an operator command (MANUAL_GREEN_REQUEST | RETURN_TO_AUTOMATIC).
+   * @param {string} junctionId
+   * @param {unknown} rawPayload
+   */
+  submitCommand(junctionId, rawPayload) {
+    const parsed = parseJunctionCommand(rawPayload);
+    if (!parsed.success) {
+      throw new ValidationError('Invalid operator command payload', {
+        issues: parsed.error.issues.map((i) => ({
+          path: i.path.join('.'),
+          message: i.message,
+        })),
+      });
+    }
+    const actor = this.getActor(junctionId);
+    return actor.enqueueCommand(parsed.data);
   }
 
   /**
