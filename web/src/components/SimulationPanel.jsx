@@ -76,7 +76,6 @@ export function SimulationPanel({ snapshot, isBackendOffline }) {
 
   function handleDispatchEmergency() {
     const id = `AMB-${Date.now().toString().slice(-4)}`;
-    setVehicleId(id);
     sendTelemetry('VEHICLE_ARRIVED', direction, id, 'EMERGENCY');
   }
 
