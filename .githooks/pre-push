@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+root="$(git rev-parse --show-toplevel)"
+bash "$root/scripts/guard-secrets.sh" --all < /dev/null || exit 1
+zero="0000000000000000000000000000000000000000"
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [ "$local_sha" = "$zero" ]; then
+    echo "BLOCKED: deleting remote ref $remote_ref is forbidden by DESIGN.md."; exit 1
+  fi
+  if [ "$remote_sha" != "$zero" ] && ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
+    echo "BLOCKED: non-fast-forward (force) push to $remote_ref is forbidden."; exit 1
+  fi
+done
+exit 0
