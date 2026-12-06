@@ -98,7 +98,7 @@ export function OperatorConsole() {
             <IntersectionSvg snapshot={snapshot} />
             <div className="sim-stack">
               <SimulationPanel snapshot={snapshot} isBackendOffline={isBackendOffline} />
-              <QueuePanel snapshot={snapshot} />
+              <QueuePanel snapshot={snapshot} isBackendOffline={isBackendOffline} />
             </div>
           </div>
           <AuditHistoryTable junctionId={snapshot.id} />

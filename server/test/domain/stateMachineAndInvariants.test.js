@@ -119,9 +119,17 @@ describe('clearance-cycle state machine', () => {
     expect(state.stageStatus).toBe(STAGE_STATUS.CONFIRMED);
     expect(state.stageDeadlineAt).toBe(1150 + 2000);
 
-    // Stage timer before allRedMs elapsed does not advance
-    state = reduce(state, { type: EVENTS.TIMER_STAGE }, { now: 3149, config, throwOnInvariantViolation: true }).state;
+    // Stage timer before allRedMs elapsed does not advance, and re-arms STAGE timer for deadline
+    const earlyAllRed = reduce(
+      state,
+      { type: EVENTS.TIMER_STAGE },
+      { now: 3149, config, throwOnInvariantViolation: true },
+    );
+    state = earlyAllRed.state;
     expect(state.stage).toBe(STAGES.ALL_RED);
+    expect(earlyAllRed.effects).toEqual([
+      { type: 'SET_TIMER', junctionId: 'A', kind: 'STAGE', at: 3150 },
+    ]);
 
     // At t=3150, allRedMs elapsed -> enters GREEN(NS)
     now = 3150;

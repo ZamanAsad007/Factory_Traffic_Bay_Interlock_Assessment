@@ -320,8 +320,20 @@ export function handleEmergencyMaxHold(state, ctx) {
     return { state, effects: [], audit: [] };
   }
 
-  if (now - state.stageConfirmedAt < config.timings.emergencyMaxHoldMs) {
-    return { state, effects: [], audit: [] };
+  const deadlineAt = state.stageConfirmedAt + config.timings.emergencyMaxHoldMs;
+  if (now < deadlineAt) {
+    return {
+      state,
+      effects: [
+        {
+          type: EFFECTS.SET_TIMER,
+          junctionId: state.junctionId,
+          kind: TIMER_KINDS.EMERGENCY_MAX_HOLD,
+          at: deadlineAt,
+        },
+      ],
+      audit: [],
+    };
   }
 
   const stuckIds = listEmergencyVehicleIdsInPhase(queues, config, state.activePhase);
@@ -782,7 +794,18 @@ export function handleManualExpiry(state, ctx, requestSwitchFn) {
     return { state, effects: [], audit: [] };
   }
   if (now < state.manual.expiresAt) {
-    return { state, effects: [], audit: [] };
+    return {
+      state,
+      effects: [
+        {
+          type: EFFECTS.SET_TIMER,
+          junctionId: state.junctionId,
+          kind: TIMER_KINDS.MANUAL_EXPIRY,
+          at: state.manual.expiresAt,
+        },
+      ],
+      audit: [],
+    };
   }
 
   const holder = state.manual.holder;
