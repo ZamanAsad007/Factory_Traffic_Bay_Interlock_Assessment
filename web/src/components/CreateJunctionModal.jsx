@@ -71,9 +71,42 @@ export function CreateJunctionModal({ onCreated, onCancel }) {
   function handleSubmit(e) {
     e.preventDefault();
     setFormError(null);
+
+    const trimmedId = id.trim();
+    const trimmedName = name.trim();
+    if (!trimmedId || !trimmedName) {
+      setFormError({ code: 'VALIDATION_ERROR', message: 'Junction ID and Name are required.' });
+      return;
+    }
+
+    const seenDirs = new Set();
+    for (const p of phases) {
+      if (!p.id.trim()) {
+        setFormError({ code: 'VALIDATION_ERROR', message: 'Every phase must have a non-empty ID.' });
+        return;
+      }
+      if (p.directions.length === 0) {
+        setFormError({
+          code: 'VALIDATION_ERROR',
+          message: `Phase "${p.id.trim()}" must include at least one direction.`,
+        });
+        return;
+      }
+      for (const dir of p.directions) {
+        if (seenDirs.has(dir)) {
+          setFormError({
+            code: 'VALIDATION_ERROR',
+            message: `Direction "${dir}" cannot appear in multiple phases.`,
+          });
+          return;
+        }
+        seenDirs.add(dir);
+      }
+    }
+
     createMutation.mutate({
-      id: id.trim(),
-      name: name.trim(),
+      id: trimmedId,
+      name: trimmedName,
       phases: phases.map((p) => ({
         id: p.id.trim(),
         directions: p.directions,

@@ -75,8 +75,17 @@ export function OperatorConsole() {
       )}
 
       {isLoading && !snapshot ? (
-        <div className="panel">
-          <p className="empty-note">Connecting to interlock controller state…</p>
+        <div className="sim-stack" aria-label="Loading junction console">
+          <div className="status-grid">
+            <div className="skeleton" style={{ height: '84px' }} />
+            <div className="skeleton" style={{ height: '84px' }} />
+            <div className="skeleton" style={{ height: '84px' }} />
+            <div className="skeleton" style={{ height: '84px' }} />
+          </div>
+          <div className="main-grid">
+            <div className="skeleton" style={{ height: '420px' }} />
+            <div className="skeleton" style={{ height: '420px' }} />
+          </div>
         </div>
       ) : !snapshot ? (
         <div className="panel">

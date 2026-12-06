@@ -59,3 +59,9 @@ This file records AI assistance used across development phases for transparency 
 - Added vehicle arrival/clearance and emergency dispatch controls (`SimulationPanel.jsx`, `useConsoleMutations.js`).
 - Added manual override controls, controller simulator (`AUTO`/`MANUAL_ACK`, `ACK`, `NACK`, `OFFLINE`, 4s delayed ACK, divergence simulation), and 1-click 5-event `Promise.allSettled` Concurrent Stress Test.
 - Added pending mutation states and disabled button guards during clearances, `AWAITING_ACK`, `EMERGENCY`, and `DEGRADED`.
+
+
+## Phase 11 (`feat/operator-console-audit-history-and-junction-switcher`)
+- Added server-side filterable `AuditHistoryTable.jsx` (event type, direction, mode, limit, cursor pagination, loading skeletons).
+- Added `JunctionSwitcher.jsx` and `CreateJunctionModal.jsx` (multi-phase builder, 3-arm preset, timing config) allowing creation and live switching of junctions.
+- Enhanced `ErrorBanner.jsx`, `CreateJunctionModal.jsx`, and `OperatorConsole.jsx` to surface rejected commands, Zod validation details, and loading skeletons clearly.
