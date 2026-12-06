@@ -1,8 +1,20 @@
-import { EFFECTS, EVENTS, STAGES } from '../domain/constants.js';
+import { EFFECTS, EVENTS, STAGES, TIMER_KINDS } from '../domain/constants.js';
 import { getConfiguredDirections } from '../domain/junctionConfig.js';
 import { reduce } from '../domain/stateMachine.js';
 import { VehicleQueue } from '../domain/vehicleQueue.js';
 import { processTelemetryForJunction } from './telemetryService.js';
+
+const TIMER_KIND_TO_EVENT = Object.freeze({
+  [TIMER_KINDS.STAGE]: EVENTS.TIMER_STAGE,
+  [TIMER_KINDS.TICK]: EVENTS.TIMER_TICK,
+  [TIMER_KINDS.ACK_TIMEOUT]: EVENTS.TIMER_ACK_TIMEOUT,
+  [TIMER_KINDS.MANUAL_EXPIRY]: EVENTS.TIMER_MANUAL_EXPIRY,
+  [TIMER_KINDS.EMERGENCY_MAX_HOLD]: EVENTS.TIMER_EMERGENCY_MAX_HOLD,
+});
+
+function timerKey(junctionId, kind) {
+  return `${junctionId}:${kind}`;
+}
 
 /**
  * Per-junction serialized actor.
@@ -211,6 +223,8 @@ export class JunctionActor {
 
   /**
    * Execute side-effects AFTER DB persistence (persist-then-act).
+   * Timer callbacks never mutate state directly; they enqueue events onto the actor.
+   *
    * @param {Array<Object>} effects
    */
   runEffects(effects) {
@@ -221,8 +235,29 @@ export class JunctionActor {
           commandId: effect.commandId,
           desiredSignals: effect.desiredSignals,
         });
+      } else if (effect.type === EFFECTS.SET_TIMER && this.timers) {
+        const eventType = TIMER_KIND_TO_EVENT[effect.kind];
+        if (!eventType) continue;
+        const key = timerKey(this.config.id, effect.kind);
+        const payload = effect.commandId ? { commandId: effect.commandId } : {};
+        this.timers.set(key, effect.at, () => {
+          this.enqueueEvent({ type: eventType, ...payload }).catch(() => {
+            // Actor shutdown or post-close timer callback ignored safely
+          });
+        });
+      } else if (effect.type === EFFECTS.CANCEL_TIMER && this.timers) {
+        this.timers.cancel(timerKey(this.config.id, effect.kind));
       }
-      // Timer effects are wired in Commit 3 once the timer port is added.
+    }
+  }
+
+  /**
+   * Cancel all scheduled timers belonging to this junction.
+   */
+  cancelAllTimers() {
+    if (!this.timers) return;
+    for (const kind of Object.values(TIMER_KINDS)) {
+      this.timers.cancel(timerKey(this.config.id, kind));
     }
   }
 
