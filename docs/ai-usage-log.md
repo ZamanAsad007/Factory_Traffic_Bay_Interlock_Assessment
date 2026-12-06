@@ -26,3 +26,8 @@ This file records AI assistance used across development phases for transparency 
 - Added pure sequence ordering rules (`server/src/domain/telemetryOrdering.js`).
 - Added Zod telemetry payload validation schema (`server/src/transport/http/schemas/telemetrySchema.js`) and application errors (`server/src/application/errors.js`).
 - Implemented `TelemetryService` (`server/src/application/telemetryService.js`) with event_id deduplication, out-of-order stale rejection, and queue floor tests.
+
+## Phase 5 (`feat/junction-actor-and-non-blocking-timers`)
+- Implemented per-junction serialized `JunctionActor` (`server/src/application/junctionActor.js`) and `JunctionManager` with SQLite boot hydration (`server/src/application/junctionManager.js`).
+- Added `SystemClock`/`FakeClock` (`server/src/infrastructure/clock.js`) and `RealTimerScheduler`/`FakeTimerScheduler` (`server/src/infrastructure/timers.js`).
+- Added 200-concurrent-event race test and fake-timer stage/hydration tests (`server/test/application/concurrencyAndTimers.test.js`).
