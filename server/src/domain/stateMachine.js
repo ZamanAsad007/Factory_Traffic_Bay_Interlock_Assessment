@@ -11,7 +11,11 @@ import {
   STAGE_STATUS,
   TIMER_KINDS,
 } from './constants.js';
-import { assertSafeTransition, InvariantViolationError } from './invariants.js';
+import {
+  assertNoConflictingGreens,
+  assertSafeTransition,
+  InvariantViolationError,
+} from './invariants.js';
 import { findPhaseById, getConfiguredDirections } from './junctionConfig.js';
 import { decideNext } from './scheduler.js';
 
@@ -311,16 +315,188 @@ export function requestPhaseSwitch(prevState, targetPhaseId, ctx) {
   return { state: nextState, effects: [], audit: [] };
 }
 
+function enterDegraded(prevState, { reason, controllerStatus, actualSignals, lastAckAt, extraAudit = [] }, ctx) {
+  const { now, config } = ctx;
+  const version = prevState.version + 1;
+  const alreadyDegraded = prevState.mode === MODES.DEGRADED;
+
+  const cancelEffects = [
+    { type: EFFECTS.CANCEL_TIMER, junctionId: prevState.junctionId, kind: TIMER_KINDS.STAGE },
+    { type: EFFECTS.CANCEL_TIMER, junctionId: prevState.junctionId, kind: TIMER_KINDS.TICK },
+    { type: EFFECTS.CANCEL_TIMER, junctionId: prevState.junctionId, kind: TIMER_KINDS.ACK_TIMEOUT },
+    { type: EFFECTS.CANCEL_TIMER, junctionId: prevState.junctionId, kind: TIMER_KINDS.MANUAL_EXPIRY },
+    { type: EFFECTS.CANCEL_TIMER, junctionId: prevState.junctionId, kind: TIMER_KINDS.EMERGENCY_MAX_HOLD },
+  ];
+
+  // If already DEGRADED, do not loop sending best-effort fail-safe commands.
+  if (alreadyDegraded) {
+    const nextState = {
+      ...prevState,
+      version,
+      stageStatus: STAGE_STATUS.AWAITING_ACK,
+      stageDeadlineAt: null,
+      actualSignals: actualSignals !== undefined ? actualSignals : prevState.actualSignals,
+      controller: {
+        status: controllerStatus ?? prevState.controller.status,
+        pendingCommandId: null,
+        lastAckAt: lastAckAt !== undefined ? lastAckAt : prevState.controller.lastAckAt,
+      },
+    };
+    return { state: nextState, effects: cancelEffects, audit: extraAudit };
+  }
+
+  const desiredSignals = buildAllRedSignals(config);
+  const commandId = makeCommandId(prevState.junctionId, version);
+  const nextState = {
+    ...prevState,
+    version,
+    mode: MODES.DEGRADED,
+    stage: STAGES.ALL_RED,
+    activePhase: null,
+    nextPhase: null,
+    stageStatus: STAGE_STATUS.AWAITING_ACK,
+    stageConfirmedAt: null,
+    stageDeadlineAt: null,
+    desiredSignals,
+    actualSignals: actualSignals !== undefined ? actualSignals : prevState.actualSignals,
+    controller: {
+      status: controllerStatus ?? prevState.controller.status,
+      pendingCommandId: commandId,
+      lastAckAt: lastAckAt !== undefined ? lastAckAt : prevState.controller.lastAckAt,
+    },
+    manual: null,
+    emergency: null,
+    degradedReason: reason,
+  };
+
+  const effects = [
+    ...cancelEffects,
+    {
+      type: EFFECTS.SEND_CONTROLLER_COMMAND,
+      junctionId: prevState.junctionId,
+      commandId,
+      desiredSignals,
+    },
+    {
+      type: EFFECTS.SET_TIMER,
+      junctionId: prevState.junctionId,
+      kind: TIMER_KINDS.ACK_TIMEOUT,
+      at: now + config.timings.ackTimeoutMs,
+      commandId,
+    },
+  ];
+
+  const audit = [
+    ...extraAudit,
+    {
+      ts: now,
+      junctionId: prevState.junctionId,
+      type: AUDIT_TYPES.DEGRADED_ENTERED,
+      direction: null,
+      mode: MODES.DEGRADED,
+      actor: 'system',
+      details: {
+        reason,
+        previous_mode: prevState.mode,
+        previous_stage: prevState.stage,
+      },
+    },
+    {
+      ts: now,
+      junctionId: prevState.junctionId,
+      type: AUDIT_TYPES.COMMAND_SENT,
+      direction: null,
+      mode: MODES.DEGRADED,
+      actor: 'system',
+      details: { commandId, stage: STAGES.ALL_RED, desiredSignals, failSafe: true },
+    },
+  ];
+
+  return { state: nextState, effects, audit };
+}
+
 function handleControllerReport(state, event, ctx) {
   const { now, config } = ctx;
   const { commandId, result, reportedSignals } = event;
 
-  if (result !== CONTROLLER_RESULTS.ACK) {
-    // Full NACK/OFFLINE fail-safe handling is expanded in Phase 6.
-    return { state, effects: [], audit: [] };
+  // Critical invariant check: if controller ever reports conflicting greens in actual signals
+  if (reportedSignals) {
+    try {
+      assertNoConflictingGreens(reportedSignals, config, 'reportedSignals');
+    } catch (err) {
+      if (err instanceof InvariantViolationError) {
+        return enterDegraded(
+          state,
+          {
+            reason: DEGRADED_REASONS.INVARIANT_VIOLATION,
+            controllerStatus: CONTROLLER_STATUS.ONLINE,
+            extraAudit: [
+              {
+                ts: now,
+                junctionId: state.junctionId,
+                type: AUDIT_TYPES.INVARIANT_VIOLATION,
+                direction: null,
+                mode: MODES.DEGRADED,
+                actor: 'controller',
+                details: {
+                  critical: true,
+                  commandId,
+                  invariant: err.invariant,
+                  message: err.message,
+                  reportedSignals,
+                },
+              },
+            ],
+          },
+          ctx,
+        );
+      }
+      throw err;
+    }
   }
 
+  // Unmatched or late report
   if (!state.controller.pendingCommandId || commandId !== state.controller.pendingCommandId) {
+    if (result === CONTROLLER_RESULTS.OFFLINE) {
+      return enterDegraded(
+        state,
+        {
+          reason: DEGRADED_REASONS.OFFLINE,
+          controllerStatus: CONTROLLER_STATUS.OFFLINE,
+          extraAudit: [
+            {
+              ts: now,
+              junctionId: state.junctionId,
+              type: AUDIT_TYPES.CONTROLLER_OFFLINE,
+              direction: null,
+              mode: MODES.DEGRADED,
+              actor: 'controller',
+              details: { commandId },
+            },
+          ],
+        },
+        ctx,
+      );
+    }
+
+    if (result === CONTROLLER_RESULTS.ACK) {
+      return {
+        state: { ...state, version: state.version + 1 },
+        effects: [],
+        audit: [
+          {
+            ts: now,
+            junctionId: state.junctionId,
+            type: AUDIT_TYPES.LATE_ACK,
+            direction: null,
+            mode: state.mode,
+            actor: 'controller',
+            details: { commandId, pendingCommandId: state.controller.pendingCommandId },
+          },
+        ],
+      };
+    }
+
     return {
       state: { ...state, version: state.version + 1 },
       effects: [],
@@ -328,14 +504,93 @@ function handleControllerReport(state, event, ctx) {
         {
           ts: now,
           junctionId: state.junctionId,
-          type: AUDIT_TYPES.LATE_ACK,
+          type: AUDIT_TYPES.CONTROLLER_NACK,
           direction: null,
           mode: state.mode,
           actor: 'controller',
-          details: { commandId, pendingCommandId: state.controller.pendingCommandId },
+          details: { commandId, stale: true },
         },
       ],
     };
+  }
+
+  // Matches pendingCommandId
+  if (result === CONTROLLER_RESULTS.NACK) {
+    return enterDegraded(
+      state,
+      {
+        reason: DEGRADED_REASONS.NACK,
+        controllerStatus: CONTROLLER_STATUS.ONLINE,
+        extraAudit: [
+          {
+            ts: now,
+            junctionId: state.junctionId,
+            type: AUDIT_TYPES.CONTROLLER_NACK,
+            direction: null,
+            mode: MODES.DEGRADED,
+            actor: 'controller',
+            details: { commandId },
+          },
+        ],
+      },
+      ctx,
+    );
+  }
+
+  if (result === CONTROLLER_RESULTS.OFFLINE) {
+    return enterDegraded(
+      state,
+      {
+        reason: DEGRADED_REASONS.OFFLINE,
+        controllerStatus: CONTROLLER_STATUS.OFFLINE,
+        extraAudit: [
+          {
+            ts: now,
+            junctionId: state.junctionId,
+            type: AUDIT_TYPES.CONTROLLER_OFFLINE,
+            direction: null,
+            mode: MODES.DEGRADED,
+            actor: 'controller',
+            details: { commandId },
+          },
+        ],
+      },
+      ctx,
+    );
+  }
+
+  if (result !== CONTROLLER_RESULTS.ACK) {
+    return { state, effects: [], audit: [] };
+  }
+
+  // ACK with divergent reportedSignals -> DEGRADED(DIVERGENCE)
+  if (reportedSignals && !signalsMatchDesired(state.desiredSignals, reportedSignals, config)) {
+    return enterDegraded(
+      state,
+      {
+        reason: DEGRADED_REASONS.DIVERGENCE,
+        controllerStatus: CONTROLLER_STATUS.ONLINE,
+        actualSignals: { ...reportedSignals },
+        lastAckAt: now,
+        extraAudit: [
+          {
+            ts: now,
+            junctionId: state.junctionId,
+            type: AUDIT_TYPES.CONTROLLER_ACK,
+            direction: null,
+            mode: MODES.DEGRADED,
+            actor: 'controller',
+            details: {
+              commandId,
+              diverged: true,
+              expected: state.desiredSignals,
+              reported: reportedSignals,
+            },
+          },
+        ],
+      },
+      ctx,
+    );
   }
 
   const actualSignals = reportedSignals ? { ...reportedSignals } : { ...state.desiredSignals };
@@ -396,6 +651,35 @@ function handleControllerReport(state, event, ctx) {
   ];
 
   return { state: nextState, effects, audit };
+}
+
+function handleTimerAckTimeout(state, event, ctx) {
+  const pending = state.controller.pendingCommandId;
+  if (!pending) {
+    return { state, effects: [], audit: [] };
+  }
+  if (event.commandId && event.commandId !== pending) {
+    return { state, effects: [], audit: [] };
+  }
+
+  return enterDegraded(
+    state,
+    {
+      reason: DEGRADED_REASONS.ACK_TIMEOUT,
+      extraAudit: [
+        {
+          ts: ctx.now,
+          junctionId: state.junctionId,
+          type: AUDIT_TYPES.ACK_TIMEOUT,
+          direction: null,
+          mode: MODES.DEGRADED,
+          actor: 'system',
+          details: { commandId: pending, timeoutMs: ctx.config.timings.ackTimeoutMs },
+        },
+      ],
+    },
+    ctx,
+  );
 }
 
 function handleTimerStage(state, ctx) {
@@ -569,6 +853,9 @@ export function reduce(state, event, ctx) {
       break;
     case EVENTS.TIMER_TICK:
       result = handleTimerTick(state, ctx);
+      break;
+    case EVENTS.TIMER_ACK_TIMEOUT:
+      result = handleTimerAckTimeout(state, event, ctx);
       break;
     case EVENTS.TELEMETRY_APPLIED: {
       if (state.stage === STAGES.GREEN) {
