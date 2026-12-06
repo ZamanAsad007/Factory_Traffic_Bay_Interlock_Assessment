@@ -18,13 +18,14 @@ import {
 } from './invariants.js';
 import { findPhaseById, getConfiguredDirections } from './junctionConfig.js';
 import {
+  findActiveEmergency,
   handleEmergencyMaxHold,
   handleManualExpiry,
   handleManualGreenRequest,
   handleReturnToAutomatic,
   reconcileEmergencyState,
 } from './policies.js';
-import { decideNext } from './scheduler.js';
+import { decideNext, pickBestPhaseOverall } from './scheduler.js';
 
 /**
  * @typedef {Object} JunctionState
@@ -861,6 +862,129 @@ function forceDegradedOnInvariantViolation(prevState, error, ctx) {
   return { state: nextState, effects, audit };
 }
 
+function handleBootRecovery(state, ctx) {
+  const { now, config, queues } = ctx;
+  const lastStage = state.stage;
+  const lastMode = state.mode;
+  const version = state.version + 1;
+  const commandId = makeCommandId(state.junctionId, version);
+  const desiredSignals = buildAllRedSignals(config);
+
+  let nextMode = lastMode;
+  let nextPhase = null;
+  let emergency = null;
+  let degradedReason = null;
+
+  if (lastMode === MODES.DEGRADED) {
+    nextMode = MODES.DEGRADED;
+    degradedReason = state.degradedReason;
+    nextPhase = null;
+  } else {
+    const activeEmergency = queues
+      ? findActiveEmergency(queues, config, state.suppressedEmergencyIds ?? [])
+      : null;
+    if (activeEmergency) {
+      nextMode = MODES.EMERGENCY;
+      emergency = { phase: activeEmergency.phase.id, since: now };
+      nextPhase = activeEmergency.phase.id;
+    } else {
+      nextMode = MODES.AUTOMATIC;
+      nextPhase = queues ? pickBestPhaseOverall(queues, now, config) : config.phases[0].id;
+    }
+  }
+
+  const nextState = {
+    ...state,
+    version,
+    mode: nextMode,
+    stage: STAGES.ALL_RED,
+    activePhase: null,
+    nextPhase,
+    stageStatus: STAGE_STATUS.AWAITING_ACK,
+    stageConfirmedAt: null,
+    stageDeadlineAt: null,
+    desiredSignals,
+    actualSignals: null,
+    controller: {
+      status: CONTROLLER_STATUS.UNKNOWN,
+      pendingCommandId: commandId,
+      lastAckAt: state.controller?.lastAckAt ?? null,
+    },
+    manual: null,
+    emergency,
+    degradedReason,
+  };
+
+  const effects = [
+    { type: EFFECTS.CANCEL_TIMER, junctionId: state.junctionId, kind: TIMER_KINDS.STAGE },
+    { type: EFFECTS.CANCEL_TIMER, junctionId: state.junctionId, kind: TIMER_KINDS.TICK },
+    { type: EFFECTS.CANCEL_TIMER, junctionId: state.junctionId, kind: TIMER_KINDS.ACK_TIMEOUT },
+    { type: EFFECTS.CANCEL_TIMER, junctionId: state.junctionId, kind: TIMER_KINDS.MANUAL_EXPIRY },
+    { type: EFFECTS.CANCEL_TIMER, junctionId: state.junctionId, kind: TIMER_KINDS.EMERGENCY_MAX_HOLD },
+    {
+      type: EFFECTS.SEND_CONTROLLER_COMMAND,
+      junctionId: state.junctionId,
+      commandId,
+      desiredSignals,
+    },
+    {
+      type: EFFECTS.SET_TIMER,
+      junctionId: state.junctionId,
+      kind: TIMER_KINDS.ACK_TIMEOUT,
+      at: now + config.timings.ackTimeoutMs,
+      commandId,
+    },
+  ];
+
+  const audit = [
+    {
+      ts: now,
+      junctionId: state.junctionId,
+      type: AUDIT_TYPES.CRASH_RECOVERY_STARTED,
+      direction: null,
+      mode: nextMode,
+      actor: 'system',
+      details: { lastStage, lastMode, nextMode, nextPhase },
+    },
+  ];
+
+  if (lastMode === MODES.MANUAL) {
+    audit.push({
+      ts: now,
+      junctionId: state.junctionId,
+      type: AUDIT_TYPES.MANUAL_CLEARED_ON_RECOVERY,
+      direction: null,
+      mode: nextMode,
+      actor: 'system',
+      details: { previous_holder: state.manual?.holder ?? null },
+    });
+  }
+
+  if (lastMode !== nextMode) {
+    audit.push({
+      ts: now,
+      junctionId: state.junctionId,
+      type: AUDIT_TYPES.MODE_CHANGED,
+      direction: null,
+      mode: nextMode,
+      actor: 'system',
+      details: { from: lastMode, to: nextMode, reason: 'CRASH_RECOVERY' },
+    });
+  }
+
+  audit.push({
+    ts: now,
+    junctionId: state.junctionId,
+    type: AUDIT_TYPES.COMMAND_SENT,
+    direction: null,
+    mode: nextMode,
+    actor: 'system',
+    details: { commandId, stage: STAGES.ALL_RED, desiredSignals, bootRecovery: true },
+  });
+
+  return { state: nextState, effects, audit };
+}
+
 /**
  * Pure state machine reducer for a single junction.
  *
@@ -896,6 +1020,9 @@ export function reduce(state, event, ctx) {
     case EVENTS.TIMER_EMERGENCY_MAX_HOLD:
       result = handleEmergencyMaxHold(state, ctx);
       break;
+    case EVENTS.BOOT_RECOVERY:
+      result = handleBootRecovery(state, ctx);
+      break;
     case EVENTS.TELEMETRY_APPLIED: {
       const emergencyRes = ctx.queues
         ? reconcileEmergencyState(
@@ -928,6 +1055,7 @@ export function reduce(state, event, ctx) {
       now: ctx.now,
       config: ctx.config,
       queues: ctx.queues,
+      isBootRecovery: event.type === EVENTS.BOOT_RECOVERY,
     });
   } catch (err) {
     if (err instanceof InvariantViolationError && !ctx.throwOnInvariantViolation) {

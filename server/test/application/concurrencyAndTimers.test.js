@@ -203,7 +203,7 @@ describe('JunctionActor concurrency & non-blocking timers', () => {
       throwOnInvariantViolation: true,
     });
 
-    const hydratedIds = manager.hydrateFromRepo();
+    const hydratedIds = manager.hydrateFromRepo({ recover: false });
     expect(hydratedIds).toEqual(['A']);
     const snap = manager.getSnapshot('A');
     expect(snap.active_phase).toBe('EW');
