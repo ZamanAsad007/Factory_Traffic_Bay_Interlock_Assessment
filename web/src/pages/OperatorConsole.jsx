@@ -1,4 +1,5 @@
 import { ErrorBanner } from '../components/ErrorBanner.jsx';
+import { IntersectionSvg } from '../components/IntersectionSvg.jsx';
 import { useJunctionPolling } from '../hooks/useJunctionPolling.js';
 import { useUi } from '../state/UiContext.jsx';
 
@@ -45,8 +46,8 @@ export function OperatorConsole() {
           <p className="empty-note">No junction data available yet.</p>
         </div>
       ) : (
-        <div className="panel">
-          <p className="empty-note">Snapshot loaded for {snapshot.name}.</p>
+        <div className="main-grid">
+          <IntersectionSvg snapshot={snapshot} />
         </div>
       )}
     </div>
