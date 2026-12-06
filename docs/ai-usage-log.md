@@ -16,3 +16,8 @@ This file records AI assistance used across development phases for transparency 
 - Added set-backed `VehicleQueue` model with priority weights and wait-time stats (`server/src/domain/vehicleQueue.js`).
 - Implemented deterministic phase scoring, hysteresis, min/max green, and starvation protection (`server/src/domain/scheduler.js`), integrated into `stateMachine.js`.
 - Added scheduler determinism, hysteresis, idle-junction, and starvation tests (`server/test/domain/scheduler.test.js`).
+
+## Phase 3 (`feat/sqlite-persistence-and-immutable-audit-log`)
+- Added SQLite WAL connection and migration runner (`server/src/infrastructure/db.js`).
+- Created schema (`001_initial_schema.sql`) and append-only audit log triggers (`002_audit_triggers.sql`).
+- Implemented transactional `SqliteRepository` (`server/src/infrastructure/sqliteRepository.js`) and persistence/rollback tests.
