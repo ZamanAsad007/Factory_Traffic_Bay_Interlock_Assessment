@@ -1,5 +1,9 @@
+import { useState } from 'react';
+import { AuditHistoryTable } from '../components/AuditHistoryTable.jsx';
+import { CreateJunctionModal } from '../components/CreateJunctionModal.jsx';
 import { ErrorBanner } from '../components/ErrorBanner.jsx';
 import { IntersectionSvg } from '../components/IntersectionSvg.jsx';
+import { JunctionSwitcher } from '../components/JunctionSwitcher.jsx';
 import { QueuePanel } from '../components/QueuePanel.jsx';
 import { SimulationPanel } from '../components/SimulationPanel.jsx';
 import { StatusBar } from '../components/StatusBar.jsx';
@@ -7,14 +11,28 @@ import { useJunctionPolling } from '../hooks/useJunctionPolling.js';
 import { useUi } from '../state/UiContext.jsx';
 
 export function OperatorConsole() {
-  const { actionError, clearActionError } = useUi();
+  const { setSelectedJunctionId, actionError, clearActionError } = useUi();
+  const [showCreateForm, setShowCreateForm] = useState(false);
   const {
+    junctions,
+    activeJunctionId,
     snapshot,
     isLoading,
     isBackendOffline,
     pollError,
     clockOffsetMs,
   } = useJunctionPolling();
+
+  function handleSelectJunction(id) {
+    clearActionError();
+    setSelectedJunctionId(id);
+  }
+
+  function handleCreatedJunction(created) {
+    clearActionError();
+    setSelectedJunctionId(created.id);
+    setShowCreateForm(false);
+  }
 
   return (
     <div className="console-shell">
@@ -27,6 +45,14 @@ export function OperatorConsole() {
         </div>
 
         <div className="header-meta">
+          <JunctionSwitcher
+            junctions={junctions}
+            activeJunctionId={activeJunctionId}
+            onSelect={handleSelectJunction}
+            onToggleCreate={() => setShowCreateForm((prev) => !prev)}
+            isCreating={showCreateForm}
+            disabled={isBackendOffline}
+          />
           <span className={`pill ${isBackendOffline ? 'pill-offline' : 'pill-live'}`}>
             <span className="dot" />
             {isBackendOffline ? 'Backend Offline' : 'Live 1s Polling'}
@@ -41,9 +67,25 @@ export function OperatorConsole() {
         onDismissActionError={clearActionError}
       />
 
+      {showCreateForm && (
+        <CreateJunctionModal
+          onCreated={handleCreatedJunction}
+          onCancel={() => setShowCreateForm(false)}
+        />
+      )}
+
       {isLoading && !snapshot ? (
-        <div className="panel">
-          <p className="empty-note">Connecting to interlock controller state…</p>
+        <div className="sim-stack" aria-label="Loading junction console">
+          <div className="status-grid">
+            <div className="skeleton" style={{ height: '84px' }} />
+            <div className="skeleton" style={{ height: '84px' }} />
+            <div className="skeleton" style={{ height: '84px' }} />
+            <div className="skeleton" style={{ height: '84px' }} />
+          </div>
+          <div className="main-grid">
+            <div className="skeleton" style={{ height: '420px' }} />
+            <div className="skeleton" style={{ height: '420px' }} />
+          </div>
         </div>
       ) : !snapshot ? (
         <div className="panel">
@@ -59,6 +101,7 @@ export function OperatorConsole() {
               <QueuePanel snapshot={snapshot} />
             </div>
           </div>
+          <AuditHistoryTable junctionId={snapshot.id} />
         </>
       )}
     </div>
