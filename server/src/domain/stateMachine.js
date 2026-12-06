@@ -1,0 +1,560 @@
+import {
+  AUDIT_TYPES,
+  CONTROLLER_RESULTS,
+  CONTROLLER_STATUS,
+  DEGRADED_REASONS,
+  EFFECTS,
+  EVENTS,
+  MODES,
+  SIGNALS,
+  STAGES,
+  STAGE_STATUS,
+  TIMER_KINDS,
+} from './constants.js';
+import { assertSafeTransition, InvariantViolationError } from './invariants.js';
+import { findPhaseById, getConfiguredDirections } from './junctionConfig.js';
+
+/**
+ * @typedef {Object} JunctionState
+ * @property {string} junctionId
+ * @property {number} version
+ * @property {string} mode
+ * @property {string} stage
+ * @property {string | null} activePhase
+ * @property {string | null} nextPhase
+ * @property {string} stageStatus
+ * @property {number | null} stageConfirmedAt
+ * @property {number | null} stageDeadlineAt
+ * @property {Record<string, string>} desiredSignals
+ * @property {Record<string, string> | null} actualSignals
+ * @property {{ status: string, pendingCommandId: string | null, lastAckAt: number | null }} controller
+ * @property {{ holder: string, targetPhase: string, expiresAt: number } | null} manual
+ * @property {{ phase: string, since: number } | null} emergency
+ * @property {string | null} degradedReason
+ */
+
+/**
+ * Build an ALL_RED signal map for all configured directions on a junction.
+ * @param {import('./junctionConfig.js').JunctionConfig} config
+ * @returns {Record<string, string>}
+ */
+export function buildAllRedSignals(config) {
+  const out = {};
+  for (const dir of getConfiguredDirections(config)) {
+    out[dir] = SIGNALS.RED;
+  }
+  return out;
+}
+
+/**
+ * Derive desired signals strictly from stage and activePhase.
+ * Clients can never supply raw signals directly.
+ *
+ * @param {import('./junctionConfig.js').JunctionConfig} config
+ * @param {string} stage
+ * @param {string | null} activePhaseId
+ * @returns {Record<string, string>}
+ */
+export function buildSignalsForStage(config, stage, activePhaseId) {
+  const signals = buildAllRedSignals(config);
+  if (stage === STAGES.ALL_RED || !activePhaseId) {
+    return signals;
+  }
+  const phase = findPhaseById(config, activePhaseId);
+  if (!phase) {
+    return signals;
+  }
+  const color = stage === STAGES.GREEN ? SIGNALS.GREEN : SIGNALS.YELLOW;
+  for (const dir of phase.directions) {
+    signals[dir] = color;
+  }
+  return signals;
+}
+
+/**
+ * Deterministic command ID derived from junction id and state version.
+ * @param {string} junctionId
+ * @param {number} version
+ * @returns {string}
+ */
+export function makeCommandId(junctionId, version) {
+  return `cmd-${junctionId}-v${version}`;
+}
+
+/**
+ * Create the initial state and boot effects for a newly created junction.
+ * Starts in ALL_RED targeting the first configured phase (Section 5.5 rule 6).
+ *
+ * @param {import('./junctionConfig.js').JunctionConfig} config
+ * @param {number} now
+ * @returns {{ state: JunctionState, effects: Array<Object>, audit: Array<Object> }}
+ */
+export function bootstrapJunctionState(config, now) {
+  const firstPhaseId = config.phases[0].id;
+  const version = 1;
+  const commandId = makeCommandId(config.id, version);
+  const desiredSignals = buildAllRedSignals(config);
+
+  /** @type {JunctionState} */
+  const state = {
+    junctionId: config.id,
+    version,
+    mode: MODES.AUTOMATIC,
+    stage: STAGES.ALL_RED,
+    activePhase: null,
+    nextPhase: firstPhaseId,
+    stageStatus: STAGE_STATUS.AWAITING_ACK,
+    stageConfirmedAt: null,
+    stageDeadlineAt: null,
+    desiredSignals,
+    actualSignals: null,
+    controller: {
+      status: CONTROLLER_STATUS.UNKNOWN,
+      pendingCommandId: commandId,
+      lastAckAt: null,
+    },
+    manual: null,
+    emergency: null,
+    degradedReason: null,
+  };
+
+  const effects = [
+    {
+      type: EFFECTS.SEND_CONTROLLER_COMMAND,
+      junctionId: config.id,
+      commandId,
+      desiredSignals,
+    },
+    {
+      type: EFFECTS.SET_TIMER,
+      junctionId: config.id,
+      kind: TIMER_KINDS.ACK_TIMEOUT,
+      at: now + config.timings.ackTimeoutMs,
+      commandId,
+    },
+  ];
+
+  const audit = [
+    {
+      ts: now,
+      junctionId: config.id,
+      type: AUDIT_TYPES.JUNCTION_CREATED,
+      direction: null,
+      mode: state.mode,
+      actor: 'system',
+      details: { name: config.name, phases: config.phases },
+    },
+    {
+      ts: now,
+      junctionId: config.id,
+      type: AUDIT_TYPES.COMMAND_SENT,
+      direction: null,
+      mode: state.mode,
+      actor: 'system',
+      details: { commandId, stage: state.stage, desiredSignals },
+    },
+  ];
+
+  return { state, effects, audit };
+}
+
+/**
+ * Issue a stage entry transition, building desiredSignals and emitting
+ * SEND_CONTROLLER_COMMAND + ACK_TIMEOUT timer + audit logs.
+ */
+function enterStage(prevState, { stage, activePhase, nextPhase, mode, manual, emergency, degradedReason }, ctx) {
+  const { now, config } = ctx;
+  const version = prevState.version + 1;
+  const commandId = makeCommandId(prevState.junctionId, version);
+  const desiredSignals = buildSignalsForStage(config, stage, activePhase);
+
+  /** @type {JunctionState} */
+  const nextState = {
+    ...prevState,
+    version,
+    mode: mode ?? prevState.mode,
+    stage,
+    activePhase,
+    nextPhase,
+    stageStatus: STAGE_STATUS.AWAITING_ACK,
+    stageConfirmedAt: null,
+    stageDeadlineAt: null,
+    desiredSignals,
+    controller: {
+      ...prevState.controller,
+      pendingCommandId: commandId,
+    },
+    manual: manual !== undefined ? manual : prevState.manual,
+    emergency: emergency !== undefined ? emergency : prevState.emergency,
+    degradedReason: degradedReason !== undefined ? degradedReason : prevState.degradedReason,
+  };
+
+  const effects = [
+    { type: EFFECTS.CANCEL_TIMER, junctionId: prevState.junctionId, kind: TIMER_KINDS.STAGE },
+    { type: EFFECTS.CANCEL_TIMER, junctionId: prevState.junctionId, kind: TIMER_KINDS.TICK },
+    {
+      type: EFFECTS.SEND_CONTROLLER_COMMAND,
+      junctionId: prevState.junctionId,
+      commandId,
+      desiredSignals,
+    },
+    {
+      type: EFFECTS.SET_TIMER,
+      junctionId: prevState.junctionId,
+      kind: TIMER_KINDS.ACK_TIMEOUT,
+      at: now + config.timings.ackTimeoutMs,
+      commandId,
+    },
+  ];
+
+  const audit = [
+    {
+      ts: now,
+      junctionId: prevState.junctionId,
+      type: AUDIT_TYPES.STAGE_CHANGED,
+      direction: null,
+      mode: nextState.mode,
+      actor: 'system',
+      details: {
+        fromStage: prevState.stage,
+        toStage: stage,
+        fromPhase: prevState.activePhase,
+        toPhase: stage === STAGES.GREEN ? activePhase : nextPhase,
+      },
+    },
+    {
+      ts: now,
+      junctionId: prevState.junctionId,
+      type: AUDIT_TYPES.COMMAND_SENT,
+      direction: null,
+      mode: nextState.mode,
+      actor: 'system',
+      details: { commandId, stage, desiredSignals },
+    },
+  ];
+
+  return { state: nextState, effects, audit };
+}
+
+/**
+ * Request a switch to `targetPhaseId`.
+ * - While GREEN on a different phase: enters YELLOW(active -> targetPhaseId).
+ * - While GREEN on the same phase: no-op (stays green).
+ * - While YELLOW or ALL_RED: never cuts clearance short; only retargets nextPhase.
+ * - While DEGRADED: no-op.
+ */
+export function requestPhaseSwitch(prevState, targetPhaseId, ctx) {
+  if (prevState.mode === MODES.DEGRADED) {
+    return { state: prevState, effects: [], audit: [] };
+  }
+  if (!findPhaseById(ctx.config, targetPhaseId)) {
+    return { state: prevState, effects: [], audit: [] };
+  }
+
+  if (prevState.stage === STAGES.GREEN) {
+    if (prevState.activePhase === targetPhaseId) {
+      return { state: prevState, effects: [], audit: [] };
+    }
+    return enterStage(
+      prevState,
+      {
+        stage: STAGES.YELLOW,
+        activePhase: prevState.activePhase,
+        nextPhase: targetPhaseId,
+      },
+      ctx,
+    );
+  }
+
+  // During YELLOW or ALL_RED, clearance durations cannot be shortened; only retarget nextPhase.
+  if (prevState.nextPhase === targetPhaseId) {
+    return { state: prevState, effects: [], audit: [] };
+  }
+  const nextState = {
+    ...prevState,
+    version: prevState.version + 1,
+    nextPhase: targetPhaseId,
+  };
+  return { state: nextState, effects: [], audit: [] };
+}
+
+function handleControllerReport(state, event, ctx) {
+  const { now, config } = ctx;
+  const { commandId, result, reportedSignals } = event;
+
+  if (result !== CONTROLLER_RESULTS.ACK) {
+    // Full NACK/OFFLINE fail-safe handling is expanded in Phase 6.
+    return { state, effects: [], audit: [] };
+  }
+
+  if (!state.controller.pendingCommandId || commandId !== state.controller.pendingCommandId) {
+    return {
+      state: { ...state, version: state.version + 1 },
+      effects: [],
+      audit: [
+        {
+          ts: now,
+          junctionId: state.junctionId,
+          type: AUDIT_TYPES.LATE_ACK,
+          direction: null,
+          mode: state.mode,
+          actor: 'controller',
+          details: { commandId, pendingCommandId: state.controller.pendingCommandId },
+        },
+      ],
+    };
+  }
+
+  const actualSignals = reportedSignals ? { ...reportedSignals } : { ...state.desiredSignals };
+  const effects = [
+    { type: EFFECTS.CANCEL_TIMER, junctionId: state.junctionId, kind: TIMER_KINDS.ACK_TIMEOUT },
+  ];
+
+  let stageDeadlineAt = null;
+  if (state.stage === STAGES.YELLOW) {
+    stageDeadlineAt = now + config.timings.yellowMs;
+    effects.push({
+      type: EFFECTS.SET_TIMER,
+      junctionId: state.junctionId,
+      kind: TIMER_KINDS.STAGE,
+      at: stageDeadlineAt,
+    });
+  } else if (state.stage === STAGES.ALL_RED && state.mode !== MODES.DEGRADED) {
+    stageDeadlineAt = now + config.timings.allRedMs;
+    effects.push({
+      type: EFFECTS.SET_TIMER,
+      junctionId: state.junctionId,
+      kind: TIMER_KINDS.STAGE,
+      at: stageDeadlineAt,
+    });
+  } else if (state.stage === STAGES.GREEN && state.mode !== MODES.DEGRADED) {
+    effects.push({
+      type: EFFECTS.SET_TIMER,
+      junctionId: state.junctionId,
+      kind: TIMER_KINDS.TICK,
+      at: now + config.timings.tickMs,
+    });
+  }
+
+  const nextState = {
+    ...state,
+    version: state.version + 1,
+    stageStatus: STAGE_STATUS.CONFIRMED,
+    stageConfirmedAt: now,
+    stageDeadlineAt,
+    actualSignals,
+    controller: {
+      status: CONTROLLER_STATUS.ONLINE,
+      pendingCommandId: null,
+      lastAckAt: now,
+    },
+  };
+
+  const audit = [
+    {
+      ts: now,
+      junctionId: state.junctionId,
+      type: AUDIT_TYPES.CONTROLLER_ACK,
+      direction: null,
+      mode: nextState.mode,
+      actor: 'controller',
+      details: { commandId, stage: nextState.stage, actualSignals },
+    },
+  ];
+
+  return { state: nextState, effects, audit };
+}
+
+function handleTimerStage(state, ctx) {
+  const { now, config } = ctx;
+  if (state.mode === MODES.DEGRADED) {
+    return { state, effects: [], audit: [] };
+  }
+  if (state.stageStatus !== STAGE_STATUS.CONFIRMED || state.stageConfirmedAt == null) {
+    return { state, effects: [], audit: [] };
+  }
+
+  if (state.stage === STAGES.YELLOW) {
+    if (now - state.stageConfirmedAt < config.timings.yellowMs) {
+      return { state, effects: [], audit: [] };
+    }
+    return enterStage(
+      state,
+      {
+        stage: STAGES.ALL_RED,
+        activePhase: null,
+        nextPhase: state.nextPhase,
+      },
+      ctx,
+    );
+  }
+
+  if (state.stage === STAGES.ALL_RED) {
+    if (now - state.stageConfirmedAt < config.timings.allRedMs) {
+      return { state, effects: [], audit: [] };
+    }
+    const targetPhase = state.nextPhase && findPhaseById(config, state.nextPhase)
+      ? state.nextPhase
+      : config.phases[0].id;
+    return enterStage(
+      state,
+      {
+        stage: STAGES.GREEN,
+        activePhase: targetPhase,
+        nextPhase: null,
+      },
+      ctx,
+    );
+  }
+
+  return { state, effects: [], audit: [] };
+}
+
+function handleTimerTick(state, ctx) {
+  const { now, config } = ctx;
+  if (state.mode === MODES.DEGRADED || state.stage !== STAGES.GREEN) {
+    return { state, effects: [], audit: [] };
+  }
+
+  const nextEffects = [
+    {
+      type: EFFECTS.SET_TIMER,
+      junctionId: state.junctionId,
+      kind: TIMER_KINDS.TICK,
+      at: now + config.timings.tickMs,
+    },
+  ];
+
+  if (typeof ctx.decidePhaseSwitch === 'function') {
+    const targetPhase = ctx.decidePhaseSwitch(state, ctx);
+    if (targetPhase && targetPhase !== state.activePhase) {
+      return requestPhaseSwitch(state, targetPhase, ctx);
+    }
+  }
+
+  return { state, effects: nextEffects, audit: [] };
+}
+
+function forceDegradedOnInvariantViolation(prevState, error, ctx) {
+  const { now, config } = ctx;
+  const version = prevState.version + 1;
+  const commandId = makeCommandId(prevState.junctionId, version);
+  const desiredSignals = buildAllRedSignals(config);
+
+  const nextState = {
+    ...prevState,
+    version,
+    mode: MODES.DEGRADED,
+    stage: STAGES.ALL_RED,
+    activePhase: null,
+    nextPhase: null,
+    stageStatus: STAGE_STATUS.AWAITING_ACK,
+    stageConfirmedAt: null,
+    stageDeadlineAt: null,
+    desiredSignals,
+    controller: {
+      ...prevState.controller,
+      pendingCommandId: commandId,
+    },
+    manual: null,
+    emergency: null,
+    degradedReason: DEGRADED_REASONS.INVARIANT_VIOLATION,
+  };
+
+  const effects = [
+    { type: EFFECTS.CANCEL_TIMER, junctionId: prevState.junctionId, kind: TIMER_KINDS.STAGE },
+    { type: EFFECTS.CANCEL_TIMER, junctionId: prevState.junctionId, kind: TIMER_KINDS.TICK },
+    { type: EFFECTS.CANCEL_TIMER, junctionId: prevState.junctionId, kind: TIMER_KINDS.MANUAL_EXPIRY },
+    { type: EFFECTS.CANCEL_TIMER, junctionId: prevState.junctionId, kind: TIMER_KINDS.EMERGENCY_MAX_HOLD },
+    {
+      type: EFFECTS.SEND_CONTROLLER_COMMAND,
+      junctionId: prevState.junctionId,
+      commandId,
+      desiredSignals,
+    },
+    {
+      type: EFFECTS.SET_TIMER,
+      junctionId: prevState.junctionId,
+      kind: TIMER_KINDS.ACK_TIMEOUT,
+      at: now + config.timings.ackTimeoutMs,
+      commandId,
+    },
+  ];
+
+  const audit = [
+    {
+      ts: now,
+      junctionId: prevState.junctionId,
+      type: AUDIT_TYPES.INVARIANT_VIOLATION,
+      direction: null,
+      mode: MODES.DEGRADED,
+      actor: 'system',
+      details: {
+        invariant: error.invariant ?? 'UNKNOWN',
+        message: error.message,
+      },
+    },
+    {
+      ts: now,
+      junctionId: prevState.junctionId,
+      type: AUDIT_TYPES.DEGRADED_ENTERED,
+      direction: null,
+      mode: MODES.DEGRADED,
+      actor: 'system',
+      details: { reason: DEGRADED_REASONS.INVARIANT_VIOLATION },
+    },
+  ];
+
+  return { state: nextState, effects, audit };
+}
+
+/**
+ * Pure state machine reducer for a single junction.
+ *
+ * @param {JunctionState} state
+ * @param {Object} event
+ * @param {{ now: number, config: import('./junctionConfig.js').JunctionConfig, queues?: any, decidePhaseSwitch?: Function, throwOnInvariantViolation?: boolean }} ctx
+ * @returns {{ state: JunctionState, effects: Array<Object>, audit: Array<Object> }}
+ */
+export function reduce(state, event, ctx) {
+  let result;
+  switch (event.type) {
+    case EVENTS.CONTROLLER_REPORT:
+      result = handleControllerReport(state, event, ctx);
+      break;
+    case EVENTS.TIMER_STAGE:
+      result = handleTimerStage(state, ctx);
+      break;
+    case EVENTS.TIMER_TICK:
+      result = handleTimerTick(state, ctx);
+      break;
+    case EVENTS.TELEMETRY_APPLIED: {
+      if (typeof ctx.decidePhaseSwitch === 'function' && state.stage === STAGES.GREEN) {
+        const targetPhase = ctx.decidePhaseSwitch(state, ctx);
+        if (targetPhase && targetPhase !== state.activePhase) {
+          result = requestPhaseSwitch(state, targetPhase, ctx);
+          break;
+        }
+      }
+      result = { state, effects: [], audit: [] };
+      break;
+    }
+    default:
+      result = { state, effects: [], audit: [] };
+  }
+
+  try {
+    assertSafeTransition(state, result.state, {
+      now: ctx.now,
+      config: ctx.config,
+      queues: ctx.queues,
+    });
+  } catch (err) {
+    if (err instanceof InvariantViolationError && !ctx.throwOnInvariantViolation) {
+      return forceDegradedOnInvariantViolation(state, err, ctx);
+    }
+    throw err;
+  }
+
+  return result;
+}
