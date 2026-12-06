@@ -1,0 +1,21 @@
+{
+  "name": "factory-interlock",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "prepare": "git config core.hooksPath .githooks",
+    "check:secrets": "bash scripts/guard-secrets.sh --all",
+    "test": "npm --workspace=server test",
+    "dev": "concurrently -n server,web -c blue,green \"npm --workspace=server run dev\" \"npm --workspace=web run dev\"",
+    "dev:server": "npm --workspace=server run dev",
+    "dev:web": "npm --workspace=web run dev"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
