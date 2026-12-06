@@ -19,6 +19,9 @@ import {
 import { findPhaseById, getConfiguredDirections } from './junctionConfig.js';
 import {
   handleEmergencyMaxHold,
+  handleManualExpiry,
+  handleManualGreenRequest,
+  handleReturnToAutomatic,
   reconcileEmergencyState,
 } from './policies.js';
 import { decideNext } from './scheduler.js';
@@ -880,6 +883,15 @@ export function reduce(state, event, ctx) {
       break;
     case EVENTS.TIMER_ACK_TIMEOUT:
       result = handleTimerAckTimeout(state, event, ctx);
+      break;
+    case EVENTS.COMMAND_MANUAL_GREEN:
+      result = handleManualGreenRequest(state, event, ctx, enterStage, requestPhaseSwitch);
+      break;
+    case EVENTS.COMMAND_RETURN_TO_AUTOMATIC:
+      result = handleReturnToAutomatic(state, event, ctx, enterStage, requestPhaseSwitch);
+      break;
+    case EVENTS.TIMER_MANUAL_EXPIRY:
+      result = handleManualExpiry(state, ctx, requestPhaseSwitch);
       break;
     case EVENTS.TIMER_EMERGENCY_MAX_HOLD:
       result = handleEmergencyMaxHold(state, ctx);

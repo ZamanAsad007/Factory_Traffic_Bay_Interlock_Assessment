@@ -1,5 +1,6 @@
 import {
   AUDIT_TYPES,
+  CONTROLLER_STATUS,
   EFFECTS,
   MODES,
   STAGES,
@@ -8,6 +9,7 @@ import {
   VEHICLE_TYPE,
 } from './constants.js';
 import { findPhaseByDirection } from './junctionConfig.js';
+import { decideNext, pickBestPhaseOverall } from './scheduler.js';
 import { VehicleQueue } from './vehicleQueue.js';
 
 /**
@@ -368,6 +370,470 @@ export function handleEmergencyMaxHold(state, ctx) {
       details: { from: MODES.EMERGENCY, to: MODES.AUTOMATIC, reason: 'EMERGENCY_HOLD_EXPIRED' },
     },
   ];
+
+  return { state: nextState, effects, audit };
+}
+
+/**
+ * Handle COMMAND_MANUAL_GREEN { direction, duration_sec?, operator_id, command_id? }.
+ * Enforces single-holder lock, mode precedence (DEGRADED/EMERGENCY reject with 409),
+ * TTL clamping, and safe clearance transitions.
+ */
+export function handleManualGreenRequest(state, event, ctx, enterStageFn, requestSwitchFn) {
+  const { now, config } = ctx;
+  const { direction, duration_sec: durationSec, operator_id: operatorId } = event;
+
+  const targetPhase = findPhaseByDirection(config, direction);
+  if (!targetPhase) {
+    return {
+      state,
+      effects: [],
+      audit: [],
+      outcome: {
+        accepted: false,
+        status: 'REJECTED',
+        code: 'VALIDATION_ERROR',
+        message: `Direction "${direction}" is not configured on junction "${config.id}"`,
+      },
+    };
+  }
+
+  if (state.mode === MODES.DEGRADED) {
+    return {
+      state,
+      effects: [],
+      audit: [
+        {
+          ts: now,
+          junctionId: state.junctionId,
+          type: AUDIT_TYPES.MANUAL_REJECTED,
+          direction,
+          mode: state.mode,
+          actor: operatorId,
+          details: { reason: 'DEGRADED', degraded_reason: state.degradedReason },
+        },
+      ],
+      outcome: {
+        accepted: false,
+        status: 'REJECTED',
+        code: 'DEGRADED',
+        message: 'Manual override rejected while junction is in DEGRADED mode',
+      },
+    };
+  }
+
+  if (state.mode === MODES.EMERGENCY) {
+    return {
+      state,
+      effects: [],
+      audit: [
+        {
+          ts: now,
+          junctionId: state.junctionId,
+          type: AUDIT_TYPES.MANUAL_REJECTED,
+          direction,
+          mode: state.mode,
+          actor: operatorId,
+          details: { reason: 'EMERGENCY_ACTIVE', emergency_phase: state.emergency?.phase ?? null },
+        },
+      ],
+      outcome: {
+        accepted: false,
+        status: 'REJECTED',
+        code: 'EMERGENCY_ACTIVE',
+        message: 'Manual override rejected while EMERGENCY preemption is active',
+      },
+    };
+  }
+
+  if (state.mode === MODES.MANUAL && state.manual && state.manual.holder !== operatorId) {
+    return {
+      state,
+      effects: [],
+      audit: [
+        {
+          ts: now,
+          junctionId: state.junctionId,
+          type: AUDIT_TYPES.MANUAL_REJECTED,
+          direction,
+          mode: state.mode,
+          actor: operatorId,
+          details: {
+            reason: 'MANUAL_LOCKED_BY_OTHER',
+            holder: state.manual.holder,
+          },
+        },
+      ],
+      outcome: {
+        accepted: false,
+        status: 'REJECTED',
+        code: 'MANUAL_LOCKED_BY_OTHER',
+        message: `Manual lock is currently held by "${state.manual.holder}"`,
+        details: { holder: state.manual.holder },
+      },
+    };
+  }
+
+  const requestedMs =
+    typeof durationSec === 'number' && Number.isFinite(durationSec) && durationSec > 0
+      ? durationSec * 1000
+      : config.timings.manualDefaultTtlMs;
+  const ttlMs = Math.min(requestedMs, config.timings.manualMaxTtlMs);
+  const expiresAt = now + ttlMs;
+
+  const manualMeta = {
+    holder: operatorId,
+    targetPhase: targetPhase.id,
+    expiresAt,
+  };
+
+  const baseAudit = [
+    {
+      ts: now,
+      junctionId: state.junctionId,
+      type: AUDIT_TYPES.MANUAL_GRANTED,
+      direction,
+      mode: MODES.MANUAL,
+      actor: operatorId,
+      details: { target_phase: targetPhase.id, ttl_ms: ttlMs, expires_at: expiresAt },
+    },
+  ];
+  if (state.mode !== MODES.MANUAL) {
+    baseAudit.push({
+      ts: now,
+      junctionId: state.junctionId,
+      type: AUDIT_TYPES.MODE_CHANGED,
+      direction: null,
+      mode: MODES.MANUAL,
+      actor: operatorId,
+      details: { from: state.mode, to: MODES.MANUAL, reason: 'MANUAL_GREEN_REQUEST' },
+    });
+  }
+
+  const timerEffect = {
+    type: EFFECTS.SET_TIMER,
+    junctionId: state.junctionId,
+    kind: TIMER_KINDS.MANUAL_EXPIRY,
+    at: expiresAt,
+  };
+
+  const outcome = {
+    accepted: true,
+    status: 'APPLIED',
+    mode: MODES.MANUAL,
+    holder: operatorId,
+    target_phase: targetPhase.id,
+    expires_at: new Date(expiresAt).toISOString(),
+  };
+
+  // Already GREEN on target phase -> take/renew lock without transition
+  if (state.stage === STAGES.GREEN && state.activePhase === targetPhase.id) {
+    const nextState = {
+      ...state,
+      version: state.version + 1,
+      mode: MODES.MANUAL,
+      manual: manualMeta,
+    };
+    return { state: nextState, effects: [timerEffect], audit: baseAudit, outcome };
+  }
+
+  // GREEN on another phase -> mandatory YELLOW -> ALL_RED -> GREEN(target)
+  if (state.stage === STAGES.GREEN && state.activePhase !== targetPhase.id) {
+    const switched = enterStageFn(
+      state,
+      {
+        stage: STAGES.YELLOW,
+        activePhase: state.activePhase,
+        nextPhase: targetPhase.id,
+        mode: MODES.MANUAL,
+        manual: manualMeta,
+      },
+      ctx,
+    );
+    return {
+      state: switched.state,
+      effects: [timerEffect, ...switched.effects],
+      audit: [...baseAudit, ...switched.audit],
+      outcome,
+    };
+  }
+
+  // Already in YELLOW or ALL_RED -> retarget nextPhase without cutting clearance short
+  const updated = {
+    ...state,
+    mode: MODES.MANUAL,
+    manual: manualMeta,
+  };
+  const retargeted = requestSwitchFn(updated, targetPhase.id, ctx);
+  const finalState =
+    retargeted.state === updated ? { ...updated, version: state.version + 1 } : retargeted.state;
+  return {
+    state: finalState,
+    effects: [timerEffect, ...retargeted.effects],
+    audit: [...baseAudit, ...retargeted.audit],
+    outcome,
+  };
+}
+
+/**
+ * Handle COMMAND_RETURN_TO_AUTOMATIC { operator_id, command_id? }.
+ */
+export function handleReturnToAutomatic(state, event, ctx, enterStageFn, requestSwitchFn) {
+  const { now, config, queues } = ctx;
+  const operatorId = event.operator_id;
+
+  if (state.mode === MODES.AUTOMATIC) {
+    return {
+      state,
+      effects: [],
+      audit: [],
+      outcome: { accepted: true, status: 'NO_OP', mode: MODES.AUTOMATIC },
+    };
+  }
+
+  if (state.mode === MODES.EMERGENCY) {
+    return {
+      state,
+      effects: [],
+      audit: [
+        {
+          ts: now,
+          junctionId: state.junctionId,
+          type: AUDIT_TYPES.MANUAL_REJECTED,
+          direction: null,
+          mode: state.mode,
+          actor: operatorId,
+          details: { action: 'RETURN_TO_AUTOMATIC', reason: 'EMERGENCY_ACTIVE' },
+        },
+      ],
+      outcome: {
+        accepted: false,
+        status: 'REJECTED',
+        code: 'EMERGENCY_ACTIVE',
+        message: 'Cannot return to AUTOMATIC while EMERGENCY preemption is active',
+      },
+    };
+  }
+
+  if (state.mode === MODES.DEGRADED) {
+    if (state.controller.status === CONTROLLER_STATUS.OFFLINE) {
+      return {
+        state,
+        effects: [],
+        audit: [
+          {
+            ts: now,
+            junctionId: state.junctionId,
+            type: AUDIT_TYPES.MANUAL_REJECTED,
+            direction: null,
+            mode: state.mode,
+            actor: operatorId,
+            details: { action: 'RETURN_TO_AUTOMATIC', reason: 'CONTROLLER_OFFLINE' },
+          },
+        ],
+        outcome: {
+          accepted: false,
+          status: 'REJECTED',
+          code: 'CONTROLLER_OFFLINE',
+          message: 'Cannot recover from DEGRADED while controller status is OFFLINE',
+        },
+      };
+    }
+
+    const activeEmergency = findActiveEmergency(queues, config, state.suppressedEmergencyIds ?? []);
+    const targetMode = activeEmergency ? MODES.EMERGENCY : MODES.AUTOMATIC;
+    const nextPhase = activeEmergency
+      ? activeEmergency.phase.id
+      : pickBestPhaseOverall(queues, now, config);
+
+    const recovered = enterStageFn(
+      state,
+      {
+        stage: STAGES.ALL_RED,
+        activePhase: null,
+        nextPhase,
+        mode: targetMode,
+        manual: null,
+        emergency: activeEmergency ? { phase: activeEmergency.phase.id, since: now } : null,
+        degradedReason: null,
+      },
+      ctx,
+    );
+
+    const audit = [
+      {
+        ts: now,
+        junctionId: state.junctionId,
+        type: AUDIT_TYPES.DEGRADED_RECOVERED,
+        direction: null,
+        mode: targetMode,
+        actor: operatorId,
+        details: { previous_reason: state.degradedReason, next_phase: nextPhase },
+      },
+      {
+        ts: now,
+        junctionId: state.junctionId,
+        type: AUDIT_TYPES.MODE_CHANGED,
+        direction: null,
+        mode: targetMode,
+        actor: operatorId,
+        details: { from: MODES.DEGRADED, to: targetMode, reason: 'DEGRADED_RECOVERED' },
+      },
+      ...recovered.audit,
+    ];
+
+    return {
+      state: recovered.state,
+      effects: recovered.effects,
+      audit,
+      outcome: {
+        accepted: true,
+        status: 'RECOVERING',
+        mode: targetMode,
+        next_phase: nextPhase,
+      },
+    };
+  }
+
+  // MANUAL mode
+  if (state.manual && state.manual.holder !== operatorId) {
+    return {
+      state,
+      effects: [],
+      audit: [
+        {
+          ts: now,
+          junctionId: state.junctionId,
+          type: AUDIT_TYPES.MANUAL_REJECTED,
+          direction: null,
+          mode: state.mode,
+          actor: operatorId,
+          details: {
+            action: 'RETURN_TO_AUTOMATIC',
+            reason: 'MANUAL_LOCKED_BY_OTHER',
+            holder: state.manual.holder,
+          },
+        },
+      ],
+      outcome: {
+        accepted: false,
+        status: 'REJECTED',
+        code: 'MANUAL_LOCKED_BY_OTHER',
+        message: `Manual lock is currently held by "${state.manual.holder}"`,
+        details: { holder: state.manual.holder },
+      },
+    };
+  }
+
+  const nextState = {
+    ...state,
+    version: state.version + 1,
+    mode: MODES.AUTOMATIC,
+    manual: null,
+  };
+
+  const effects = [
+    { type: EFFECTS.CANCEL_TIMER, junctionId: state.junctionId, kind: TIMER_KINDS.MANUAL_EXPIRY },
+  ];
+  const audit = [
+    {
+      ts: now,
+      junctionId: state.junctionId,
+      type: AUDIT_TYPES.MODE_CHANGED,
+      direction: null,
+      mode: MODES.AUTOMATIC,
+      actor: operatorId,
+      details: { from: MODES.MANUAL, to: MODES.AUTOMATIC, reason: 'RETURN_TO_AUTOMATIC' },
+    },
+  ];
+
+  const outcome = { accepted: true, status: 'RETURNED_TO_AUTOMATIC', mode: MODES.AUTOMATIC };
+
+  if (nextState.stage === STAGES.GREEN && nextState.stageStatus === STAGE_STATUS.CONFIRMED) {
+    if (queues) {
+      const decision = decideNext(nextState, queues, now, config);
+      if (decision.action === 'SWITCH' && decision.targetPhase) {
+        const switched = requestSwitchFn(nextState, decision.targetPhase, ctx);
+        return {
+          state: switched.state,
+          effects: [...effects, ...switched.effects],
+          audit: [...audit, ...switched.audit],
+          outcome,
+        };
+      }
+    }
+    effects.push({
+      type: EFFECTS.SET_TIMER,
+      junctionId: state.junctionId,
+      kind: TIMER_KINDS.TICK,
+      at: now + config.timings.tickMs,
+    });
+  }
+
+  return { state: nextState, effects, audit, outcome };
+}
+
+/**
+ * Handle TIMER_MANUAL_EXPIRY: release expired manual lock and let scheduler take over.
+ */
+export function handleManualExpiry(state, ctx, requestSwitchFn) {
+  const { now, config, queues } = ctx;
+  if (state.mode !== MODES.MANUAL || !state.manual) {
+    return { state, effects: [], audit: [] };
+  }
+  if (now < state.manual.expiresAt) {
+    return { state, effects: [], audit: [] };
+  }
+
+  const holder = state.manual.holder;
+  const nextState = {
+    ...state,
+    version: state.version + 1,
+    mode: MODES.AUTOMATIC,
+    manual: null,
+  };
+
+  const audit = [
+    {
+      ts: now,
+      junctionId: state.junctionId,
+      type: AUDIT_TYPES.MANUAL_EXPIRED,
+      direction: null,
+      mode: MODES.AUTOMATIC,
+      actor: 'system',
+      details: { holder, target_phase: state.manual.targetPhase },
+    },
+    {
+      ts: now,
+      junctionId: state.junctionId,
+      type: AUDIT_TYPES.MODE_CHANGED,
+      direction: null,
+      mode: MODES.AUTOMATIC,
+      actor: 'system',
+      details: { from: MODES.MANUAL, to: MODES.AUTOMATIC, reason: 'MANUAL_EXPIRED' },
+    },
+  ];
+
+  const effects = [];
+  if (nextState.stage === STAGES.GREEN && nextState.stageStatus === STAGE_STATUS.CONFIRMED) {
+    if (queues) {
+      const decision = decideNext(nextState, queues, now, config);
+      if (decision.action === 'SWITCH' && decision.targetPhase) {
+        const switched = requestSwitchFn(nextState, decision.targetPhase, ctx);
+        return {
+          state: switched.state,
+          effects: switched.effects,
+          audit: [...audit, ...switched.audit],
+        };
+      }
+    }
+    effects.push({
+      type: EFFECTS.SET_TIMER,
+      junctionId: state.junctionId,
+      kind: TIMER_KINDS.TICK,
+      at: now + config.timings.tickMs,
+    });
+  }
 
   return { state: nextState, effects, audit };
 }
