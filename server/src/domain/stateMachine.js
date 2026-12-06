@@ -13,6 +13,7 @@ import {
 } from './constants.js';
 import { assertSafeTransition, InvariantViolationError } from './invariants.js';
 import { findPhaseById, getConfiguredDirections } from './junctionConfig.js';
+import { decideNext } from './scheduler.js';
 
 /**
  * @typedef {Object} JunctionState
@@ -410,6 +411,17 @@ function handleTimerStage(state, ctx) {
   return { state, effects: [], audit: [] };
 }
 
+function evaluateSwitchTarget(state, ctx) {
+  if (typeof ctx.decidePhaseSwitch === 'function') {
+    return ctx.decidePhaseSwitch(state, ctx);
+  }
+  if (ctx.queues && state.mode === MODES.AUTOMATIC) {
+    const decision = decideNext(state, ctx.queues, ctx.now, ctx.config);
+    return decision.action === 'SWITCH' ? decision.targetPhase : null;
+  }
+  return null;
+}
+
 function handleTimerTick(state, ctx) {
   const { now, config } = ctx;
   if (state.mode === MODES.DEGRADED || state.stage !== STAGES.GREEN) {
@@ -425,11 +437,9 @@ function handleTimerTick(state, ctx) {
     },
   ];
 
-  if (typeof ctx.decidePhaseSwitch === 'function') {
-    const targetPhase = ctx.decidePhaseSwitch(state, ctx);
-    if (targetPhase && targetPhase !== state.activePhase) {
-      return requestPhaseSwitch(state, targetPhase, ctx);
-    }
+  const targetPhase = evaluateSwitchTarget(state, ctx);
+  if (targetPhase && targetPhase !== state.activePhase) {
+    return requestPhaseSwitch(state, targetPhase, ctx);
   }
 
   return { state, effects: nextEffects, audit: [] };
@@ -529,8 +539,8 @@ export function reduce(state, event, ctx) {
       result = handleTimerTick(state, ctx);
       break;
     case EVENTS.TELEMETRY_APPLIED: {
-      if (typeof ctx.decidePhaseSwitch === 'function' && state.stage === STAGES.GREEN) {
-        const targetPhase = ctx.decidePhaseSwitch(state, ctx);
+      if (state.stage === STAGES.GREEN) {
+        const targetPhase = evaluateSwitchTarget(state, ctx);
         if (targetPhase && targetPhase !== state.activePhase) {
           result = requestPhaseSwitch(state, targetPhase, ctx);
           break;
