@@ -36,3 +36,8 @@ This file records AI assistance used across development phases for transparency 
 - Implemented `SimulatedController` with `AUTO` and `MANUAL_ACK` modes, delayed responses, and one-shot armed responses (`server/src/infrastructure/simulatedController.js`).
 - Added desired vs. actual tracking, command lifecycle (`TIMED_OUT`, `LATE_ACKED`), `DEGRADED` entry rules (`NACK`, `OFFLINE`, `DIVERGENCE`, `ACK_TIMEOUT`, `INVARIANT_VIOLATION`), and ALL_RED actual-state gating for GREEN.
 - Added comprehensive controller fail-safe and late-ACK tests (`server/test/application/controllerFailSafe.test.js`).
+
+## Phase 7 (`feat/emergency-preemption-and-manual-override-policy`)
+- Implemented emergency preemption, multi-emergency oldest-first ordering, emergency hold expiry (`emergencyMaxHoldMs`), and `EMERGENCY_WHILE_DEGRADED` auditing (`server/src/domain/policies.js`).
+- Implemented manual green override with single-holder lock, TTL expiry, `RETURN_TO_AUTOMATIC`, `DEGRADED` recovery, emergency-over-manual preemption, and idempotent `command_id` persistence (`003_processed_commands.sql`, `commandSchema.js`).
+- Added policy test suite (`server/test/application/policies.test.js`) covering all Section 5.7 rules.

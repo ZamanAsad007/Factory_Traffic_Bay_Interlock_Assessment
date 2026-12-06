@@ -160,7 +160,7 @@ export function decideNext(state, queues, now, config) {
   const q = ensureQueue(queues);
   const scores = scoreAllPhases(state, q, now, config);
 
-  const emergency = q.findOldestEmergency(config);
+  const emergency = q.findOldestEmergency(config, state.suppressedEmergencyIds ?? []);
   if (emergency && emergency.phase.id !== state.activePhase) {
     return {
       action: 'SWITCH',

@@ -17,6 +17,13 @@ import {
   InvariantViolationError,
 } from './invariants.js';
 import { findPhaseById, getConfiguredDirections } from './junctionConfig.js';
+import {
+  handleEmergencyMaxHold,
+  handleManualExpiry,
+  handleManualGreenRequest,
+  handleReturnToAutomatic,
+  reconcileEmergencyState,
+} from './policies.js';
 import { decideNext } from './scheduler.js';
 
 /**
@@ -152,6 +159,7 @@ export function bootstrapJunctionState(config, now) {
     },
     manual: null,
     emergency: null,
+    suppressedEmergencyIds: [],
     degradedReason: null,
   };
 
@@ -622,6 +630,14 @@ function handleControllerReport(state, event, ctx) {
       kind: TIMER_KINDS.TICK,
       at: now + config.timings.tickMs,
     });
+    if (state.mode === MODES.EMERGENCY && state.emergency?.phase === state.activePhase) {
+      effects.push({
+        type: EFFECTS.SET_TIMER,
+        junctionId: state.junctionId,
+        kind: TIMER_KINDS.EMERGENCY_MAX_HOLD,
+        at: now + config.timings.emergencyMaxHoldMs,
+      });
+    }
   }
 
   const nextState = {
@@ -747,6 +763,14 @@ function handleTimerTick(state, ctx) {
     return { state, effects: [], audit: [] };
   }
 
+  // Reconcile emergency first in case a new emergency wasn't acted on yet
+  if (ctx.queues) {
+    const emergencyRes = reconcileEmergencyState(state, ctx, enterStage, requestPhaseSwitch);
+    if (emergencyRes) {
+      return emergencyRes;
+    }
+  }
+
   const nextEffects = [
     {
       type: EFFECTS.SET_TIMER,
@@ -860,7 +884,31 @@ export function reduce(state, event, ctx) {
     case EVENTS.TIMER_ACK_TIMEOUT:
       result = handleTimerAckTimeout(state, event, ctx);
       break;
+    case EVENTS.COMMAND_MANUAL_GREEN:
+      result = handleManualGreenRequest(state, event, ctx, enterStage, requestPhaseSwitch);
+      break;
+    case EVENTS.COMMAND_RETURN_TO_AUTOMATIC:
+      result = handleReturnToAutomatic(state, event, ctx, enterStage, requestPhaseSwitch);
+      break;
+    case EVENTS.TIMER_MANUAL_EXPIRY:
+      result = handleManualExpiry(state, ctx, requestPhaseSwitch);
+      break;
+    case EVENTS.TIMER_EMERGENCY_MAX_HOLD:
+      result = handleEmergencyMaxHold(state, ctx);
+      break;
     case EVENTS.TELEMETRY_APPLIED: {
+      const emergencyRes = ctx.queues
+        ? reconcileEmergencyState(
+            state,
+            { ...ctx, telemetry: event.telemetry },
+            enterStage,
+            requestPhaseSwitch,
+          )
+        : null;
+      if (emergencyRes) {
+        result = emergencyRes;
+        break;
+      }
       if (state.stage === STAGES.GREEN) {
         const targetPhase = evaluateSwitchTarget(state, ctx);
         if (targetPhase && targetPhase !== state.activePhase) {
