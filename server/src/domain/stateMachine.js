@@ -709,8 +709,20 @@ function handleTimerStage(state, ctx) {
   }
 
   if (state.stage === STAGES.YELLOW) {
-    if (now - state.stageConfirmedAt < config.timings.yellowMs) {
-      return { state, effects: [], audit: [] };
+    const deadlineAt = state.stageConfirmedAt + config.timings.yellowMs;
+    if (now < deadlineAt) {
+      return {
+        state,
+        effects: [
+          {
+            type: EFFECTS.SET_TIMER,
+            junctionId: state.junctionId,
+            kind: TIMER_KINDS.STAGE,
+            at: deadlineAt,
+          },
+        ],
+        audit: [],
+      };
     }
     return enterStage(
       state,
@@ -727,8 +739,20 @@ function handleTimerStage(state, ctx) {
     if (!isActualAllRed(state.actualSignals, config)) {
       return { state, effects: [], audit: [] };
     }
-    if (now - state.stageConfirmedAt < config.timings.allRedMs) {
-      return { state, effects: [], audit: [] };
+    const deadlineAt = state.stageConfirmedAt + config.timings.allRedMs;
+    if (now < deadlineAt) {
+      return {
+        state,
+        effects: [
+          {
+            type: EFFECTS.SET_TIMER,
+            junctionId: state.junctionId,
+            kind: TIMER_KINDS.STAGE,
+            at: deadlineAt,
+          },
+        ],
+        audit: [],
+      };
     }
     const targetPhase = state.nextPhase && findPhaseById(config, state.nextPhase)
       ? state.nextPhase
