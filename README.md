@@ -2,6 +2,11 @@
 
 Event-driven backend, deterministic safety-first signal state machine, SQLite WAL persistence, simulated PLC controller adapter, and React Operator Console for factory floor traffic intersections (supports multi-junction and custom phase configurations such as 3-arm or 4-arm bays).
 
+## Live Deployment
+
+- **Operator Console UI (Vercel):** https://factory-traffic-bay-interlock-asses.vercel.app/
+- **Backend API (Render):** https://factory-traffic-bay-interlock-assessment.onrender.com/ (REST endpoints are mounted under `/api`, e.g. `/api/health` and `/api/junctions`; free-tier instances may take ~30–60s to wake on cold start)
+
 ## Quickstart
 
 ```bash
@@ -11,7 +16,7 @@ npm run dev
 
 - **Backend API:** `http://localhost:4000` (seeds Junction A on first boot if the database is empty)
 - **Operator Console UI:** `http://localhost:5173`
-- **API Collection:** [docs/api/factory-interlock.postman_collection.json](docs/api/factory-interlock.postman_collection.json) + [docs/api/local.postman_environment.json](docs/api/local.postman_environment.json) (uses `{{baseUrl}}` and `{{junctionId}}` variables)
+- **API Docs & Collection:** [docs/api/README.md](docs/api/README.md) · [factory-interlock.postman_collection.json](docs/api/factory-interlock.postman_collection.json) + [local.postman_environment.json](docs/api/local.postman_environment.json) (uses `{{baseUrl}}`, `{{junctionId}}`, and `{{operatorId}}` variables)
 
 ### Useful Scripts
 
