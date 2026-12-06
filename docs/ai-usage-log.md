@@ -41,3 +41,9 @@ This file records AI assistance used across development phases for transparency 
 - Implemented emergency preemption, multi-emergency oldest-first ordering, emergency hold expiry (`emergencyMaxHoldMs`), and `EMERGENCY_WHILE_DEGRADED` auditing (`server/src/domain/policies.js`).
 - Implemented manual green override with single-holder lock, TTL expiry, `RETURN_TO_AUTOMATIC`, `DEGRADED` recovery, emergency-over-manual preemption, and idempotent `command_id` persistence (`003_processed_commands.sql`, `commandSchema.js`).
 - Added policy test suite (`server/test/application/policies.test.js`) covering all Section 5.7 rules.
+
+
+## Phase 8 (`feat/rest-api-junction-management-and-history`)
+- Implemented Express REST API (`app.js`, routes for health, telemetry, junctions, commands, filterable history, and controller simulator, plus error envelope and Zod query/body schemas).
+- Added runtime wiring, default Junction A seeding on empty DB, and graceful shutdown (`runtime.js`, `seedDefaultJunction.js`, `index.js`).
+- Added Supertest integration tests covering happy and error paths for every endpoint (`server/test/api/restApi.test.js`).
