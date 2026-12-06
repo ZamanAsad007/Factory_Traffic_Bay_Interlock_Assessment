@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { apiClient } from '../api/client.js';
 import { useConsoleMutations } from '../hooks/useConsoleMutations.js';
 
 const VEHICLE_TYPES = ['FORKLIFT', 'TRUCK', 'EMPLOYEE_VEHICLE', 'EMERGENCY'];
@@ -17,6 +18,8 @@ export function SimulationPanel({ snapshot, isBackendOffline }) {
   const [operatorId, setOperatorId] = useState('operator-1');
   const [durationSec, setDurationSec] = useState('60');
   const [simBehavior, setSimBehavior] = useState('AUTO');
+  const [stressPending, setStressPending] = useState(false);
+  const [stressSummary, setStressSummary] = useState(null);
 
   useEffect(() => {
     if (configuredDirs.length > 0) {
@@ -27,6 +30,7 @@ export function SimulationPanel({ snapshot, isBackendOffline }) {
 
   const {
     nextSeq,
+    invalidateJunction,
     telemetryMutation,
     commandMutation,
     controllerAckMutation,
@@ -128,6 +132,93 @@ export function SimulationPanel({ snapshot, isBackendOffline }) {
         : 'RED';
     }
     handleControllerReport('ACK', { reported_signals: divergentSignals });
+  }
+
+  async function handleStressTest() {
+    setStressPending(true);
+    setStressSummary(null);
+    const runId = Date.now();
+    const nowIso = new Date().toISOString();
+
+    const p0Dirs = snapshot.phases?.[0]?.directions || configuredDirs;
+    const p1Dirs = snapshot.phases?.[1]?.directions || configuredDirs;
+    const dirNorth = configuredDirs.includes('NORTH') ? 'NORTH' : p0Dirs[0];
+    const dirEast = configuredDirs.includes('EAST') ? 'EAST' : p1Dirs[0];
+    const dirSouth = configuredDirs.includes('SOUTH') ? 'SOUTH' : (p0Dirs[1] || p0Dirs[0]);
+
+    const truckId = `TRK-STRESS-${runId}`;
+    const forkliftId = `FK-STRESS-${runId}`;
+    const emId = `AMB-STRESS-${runId}`;
+    const truckEvent = {
+      event_id: `stress-trk-${runId}`,
+      event_type: 'VEHICLE_ARRIVED',
+      junction_id: snapshot.id,
+      direction: dirNorth,
+      vehicle_id: truckId,
+      vehicle_type: 'TRUCK',
+      sequence_no: nextSeq(truckId),
+      timestamp: nowIso,
+    };
+
+    const requests = [
+      {
+        label: `1. TRUCK (${dirNorth})`,
+        promise: apiClient.ingestTelemetry(truckEvent),
+      },
+      {
+        label: `2. FORKLIFT (${dirEast})`,
+        promise: apiClient.ingestTelemetry({
+          event_id: `stress-fk-${runId}`,
+          event_type: 'VEHICLE_ARRIVED',
+          junction_id: snapshot.id,
+          direction: dirEast,
+          vehicle_id: forkliftId,
+          vehicle_type: 'FORKLIFT',
+          sequence_no: nextSeq(forkliftId),
+          timestamp: nowIso,
+        }),
+      },
+      {
+        label: `3. MANUAL_GREEN (${dirEast}, operator-1)`,
+        promise: apiClient.submitCommand(snapshot.id, {
+          type: 'MANUAL_GREEN_REQUEST',
+          direction: dirEast,
+          operator_id: 'operator-1',
+        }),
+      },
+      {
+        label: `4. EMERGENCY (${dirSouth})`,
+        promise: apiClient.ingestTelemetry({
+          event_id: `stress-em-${runId}`,
+          event_type: 'VEHICLE_ARRIVED',
+          junction_id: snapshot.id,
+          direction: dirSouth,
+          vehicle_id: emId,
+          vehicle_type: 'EMERGENCY',
+          sequence_no: nextSeq(emId),
+          timestamp: nowIso,
+        }),
+      },
+      {
+        label: `5. DUPLICATE TRUCK (${dirNorth})`,
+        promise: apiClient.ingestTelemetry(truckEvent),
+      },
+    ];
+
+    const settled = await Promise.allSettled(requests.map((r) => r.promise));
+    const lines = settled.map((res, idx) => {
+      const label = requests[idx].label;
+      if (res.status === 'fulfilled') {
+        const val = res.value;
+        const statusText = val?.status || val?.outcome?.status || 'OK';
+        return `${label} → ${statusText}`;
+      }
+      return `${label} → ${res.reason?.code || 'ERROR'} (${res.reason?.status || 0})`;
+    });
+
+    setStressSummary(lines);
+    setStressPending(false);
+    invalidateJunction();
   }
 
   const telemetryBusy = telemetryMutation.isPending || isBackendOffline;
@@ -340,6 +431,28 @@ export function SimulationPanel({ snapshot, isBackendOffline }) {
               Simulate Divergence
             </button>
           </div>
+        </div>
+
+        <div className="sim-section">
+          <h3 className="sim-section-title">Concurrency Verification</h3>
+          <div className="btn-row">
+            <button
+              type="button"
+              className="btn btn-primary"
+              data-testid="stress-test-btn"
+              disabled={stressPending || isBackendOffline}
+              onClick={handleStressTest}
+            >
+              {stressPending ? 'Running 5 Concurrent Events…' : 'Concurrent Stress Test (5 Events)'}
+            </button>
+          </div>
+          {stressSummary && (
+            <div className="stress-results" data-testid="stress-results">
+              {stressSummary.map((line) => (
+                <div key={line}>{line}</div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </section>
