@@ -73,6 +73,38 @@ export function buildSignalsForStage(config, stage, activePhaseId) {
 }
 
 /**
+ * Check whether reported controller signals match desired signals across all configured directions.
+ * @param {Record<string, string>} desired
+ * @param {Record<string, string> | null | undefined} reported
+ * @param {import('./junctionConfig.js').JunctionConfig} config
+ * @returns {boolean}
+ */
+export function signalsMatchDesired(desired, reported, config) {
+  if (!reported || typeof reported !== 'object') return true;
+  const dirs = getConfiguredDirections(config);
+  for (const dir of dirs) {
+    if (reported[dir] !== desired[dir]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Return true if actualSignals are known and every configured direction is RED.
+ * @param {Record<string, string> | null | undefined} actualSignals
+ * @param {import('./junctionConfig.js').JunctionConfig} config
+ * @returns {boolean}
+ */
+export function isActualAllRed(actualSignals, config) {
+  if (!actualSignals) return false;
+  for (const dir of getConfiguredDirections(config)) {
+    if (actualSignals[dir] !== SIGNALS.RED) return false;
+  }
+  return true;
+}
+
+/**
  * Deterministic command ID derived from junction id and state version.
  * @param {string} junctionId
  * @param {number} version
