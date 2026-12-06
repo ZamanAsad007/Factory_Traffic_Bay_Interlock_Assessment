@@ -1,5 +1,7 @@
 import { ErrorBanner } from '../components/ErrorBanner.jsx';
 import { IntersectionSvg } from '../components/IntersectionSvg.jsx';
+import { QueuePanel } from '../components/QueuePanel.jsx';
+import { StatusBar } from '../components/StatusBar.jsx';
 import { useJunctionPolling } from '../hooks/useJunctionPolling.js';
 import { useUi } from '../state/UiContext.jsx';
 
@@ -10,6 +12,7 @@ export function OperatorConsole() {
     isLoading,
     isBackendOffline,
     pollError,
+    clockOffsetMs,
   } = useJunctionPolling();
 
   return (
@@ -46,9 +49,13 @@ export function OperatorConsole() {
           <p className="empty-note">No junction data available yet.</p>
         </div>
       ) : (
-        <div className="main-grid">
-          <IntersectionSvg snapshot={snapshot} />
-        </div>
+        <>
+          <StatusBar snapshot={snapshot} clockOffsetMs={clockOffsetMs} />
+          <div className="main-grid">
+            <IntersectionSvg snapshot={snapshot} />
+            <QueuePanel snapshot={snapshot} />
+          </div>
+        </>
       )}
     </div>
   );

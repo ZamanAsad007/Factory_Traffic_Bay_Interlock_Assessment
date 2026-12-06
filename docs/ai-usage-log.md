@@ -47,3 +47,9 @@ This file records AI assistance used across development phases for transparency 
 - Implemented Express REST API (`app.js`, routes for health, telemetry, junctions, commands, filterable history, and controller simulator, plus error envelope and Zod query/body schemas).
 - Added runtime wiring, default Junction A seeding on empty DB, and graceful shutdown (`runtime.js`, `seedDefaultJunction.js`, `index.js`).
 - Added Supertest integration tests covering happy and error paths for every endpoint (`server/test/api/restApi.test.js`).
+
+
+## Phase 9 (`feat/operator-console-live-intersection-view`)
+- Scaffolded React + Vite + `@tanstack/react-query` Operator Console (`web/`).
+- Implemented `useJunctionPolling` with 1s snapshot polling, server-time offset countdowns, and automatic offline/recovery error banner (`ErrorBanner.jsx`).
+- Built `IntersectionSvg.jsx` displaying desired vs. actual signals with mismatch highlighting, `StatusBar.jsx` (mode badge, controller status, stage countdown), and `QueuePanel.jsx`.
