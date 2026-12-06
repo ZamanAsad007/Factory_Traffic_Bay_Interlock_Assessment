@@ -1,3 +1,4 @@
+import { AuditHistoryTable } from '../components/AuditHistoryTable.jsx';
 import { ErrorBanner } from '../components/ErrorBanner.jsx';
 import { IntersectionSvg } from '../components/IntersectionSvg.jsx';
 import { QueuePanel } from '../components/QueuePanel.jsx';
@@ -59,6 +60,7 @@ export function OperatorConsole() {
               <QueuePanel snapshot={snapshot} />
             </div>
           </div>
+          <AuditHistoryTable junctionId={snapshot.id} />
         </>
       )}
     </div>
