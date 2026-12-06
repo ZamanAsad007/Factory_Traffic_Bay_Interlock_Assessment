@@ -1,0 +1,38 @@
+# Local instruction / assessment docs (never push)
+Factory_Traffic_Bay_Interlock_Assessment.docx.md
+DESIGN.md
+
+node_modules/
+dist/
+build/
+coverage/
+.vite/
+*.log
+.DS_Store
+
+# secrets & local config
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+credentials*.json
+*service-account*.json
+secrets/
+
+# runtime database (state + audit log), never committed
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+server/data/
+
+# local editor / agent state
+.claude/
+.cursor/
+.vscode/
+.idea/
