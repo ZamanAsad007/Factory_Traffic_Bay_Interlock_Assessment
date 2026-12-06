@@ -180,17 +180,22 @@ export class JunctionActor {
       const nextPending = reduced.state.controller?.pendingCommandId ?? null;
 
       let resolveCommand = null;
-      if (
-        event.type === EVENTS.CONTROLLER_REPORT &&
-        prevPending &&
-        event.commandId === prevPending
-      ) {
-        const statusMap = { ACK: 'ACKED', NACK: 'NACKED', OFFLINE: 'OFFLINE' };
-        resolveCommand = {
-          commandId: prevPending,
-          status: statusMap[event.result] ?? 'ACKED',
-        };
+      if (event.type === EVENTS.CONTROLLER_REPORT) {
+        if (prevPending && event.commandId === prevPending) {
+          const statusMap = { ACK: 'ACKED', NACK: 'NACKED', OFFLINE: 'OFFLINE' };
+          resolveCommand = {
+            commandId: prevPending,
+            status: statusMap[event.result] ?? 'ACKED',
+          };
+        } else if (event.result === 'ACK' && event.commandId) {
+          resolveCommand = {
+            commandId: event.commandId,
+            status: 'LATE_ACKED',
+          };
+        }
       } else if (event.type === EVENTS.TIMER_ACK_TIMEOUT && prevPending && !nextPending) {
+        resolveCommand = { commandId: prevPending, status: 'TIMED_OUT' };
+      } else if (event.type === EVENTS.TIMER_ACK_TIMEOUT && prevPending && prevPending !== nextPending) {
         resolveCommand = { commandId: prevPending, status: 'TIMED_OUT' };
       }
 

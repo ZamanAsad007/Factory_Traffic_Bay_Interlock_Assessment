@@ -182,6 +182,21 @@ export function assertLegalStageTransition(prevState, nextState, { now, config }
         'GREEN_REQUIRES_CONFIRMED_ALL_RED',
       );
     }
+    if (!prevState.actualSignals) {
+      throw new InvariantViolationError(
+        'GREEN command requires non-null confirmed ALL_RED actualSignals',
+        'GREEN_REQUIRES_CONFIRMED_ALL_RED',
+      );
+    }
+    for (const dir of getConfiguredDirections(config)) {
+      if (prevState.actualSignals[dir] !== SIGNALS.RED) {
+        throw new InvariantViolationError(
+          `GREEN command requires ALL_RED actualSignals, found ${dir}=${prevState.actualSignals[dir]}`,
+          'GREEN_REQUIRES_CONFIRMED_ALL_RED',
+          { direction: dir, actualSignal: prevState.actualSignals[dir] },
+        );
+      }
+    }
     const elapsed = now - prevState.stageConfirmedAt;
     if (elapsed < config.timings.allRedMs) {
       throw new InvariantViolationError(

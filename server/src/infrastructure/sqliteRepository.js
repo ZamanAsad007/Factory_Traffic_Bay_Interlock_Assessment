@@ -82,6 +82,10 @@ export class SqliteRepository {
         `UPDATE controller_commands SET status = ?, resolved_at = ?
          WHERE command_id = ? AND status = 'PENDING'`,
       ),
+      markCommandLateAcked: db.prepare(
+        `UPDATE controller_commands SET status = 'LATE_ACKED', resolved_at = ?
+         WHERE command_id = ? AND status = 'TIMED_OUT'`,
+      ),
       abandonPendingCommands: db.prepare(
         `UPDATE controller_commands SET status = 'ABANDONED', resolved_at = ?
          WHERE junction_id = ? AND status = 'PENDING'`,
@@ -259,11 +263,15 @@ export class SqliteRepository {
       }
 
       if (resolveCommand) {
-        this.stmts.resolveControllerCommand.run(
-          resolveCommand.status,
-          now,
-          resolveCommand.commandId,
-        );
+        if (resolveCommand.status === 'LATE_ACKED') {
+          this.stmts.markCommandLateAcked.run(now, resolveCommand.commandId);
+        } else {
+          this.stmts.resolveControllerCommand.run(
+            resolveCommand.status,
+            now,
+            resolveCommand.commandId,
+          );
+        }
       }
 
       if (newCommand) {

@@ -31,3 +31,8 @@ This file records AI assistance used across development phases for transparency 
 - Implemented per-junction serialized `JunctionActor` (`server/src/application/junctionActor.js`) and `JunctionManager` with SQLite boot hydration (`server/src/application/junctionManager.js`).
 - Added `SystemClock`/`FakeClock` (`server/src/infrastructure/clock.js`) and `RealTimerScheduler`/`FakeTimerScheduler` (`server/src/infrastructure/timers.js`).
 - Added 200-concurrent-event race test and fake-timer stage/hydration tests (`server/test/application/concurrencyAndTimers.test.js`).
+
+## Phase 6 (`feat/controller-adapter-desired-vs-actual-failsafe`)
+- Implemented `SimulatedController` with `AUTO` and `MANUAL_ACK` modes, delayed responses, and one-shot armed responses (`server/src/infrastructure/simulatedController.js`).
+- Added desired vs. actual tracking, command lifecycle (`TIMED_OUT`, `LATE_ACKED`), `DEGRADED` entry rules (`NACK`, `OFFLINE`, `DIVERGENCE`, `ACK_TIMEOUT`, `INVARIANT_VIOLATION`), and ALL_RED actual-state gating for GREEN.
+- Added comprehensive controller fail-safe and late-ACK tests (`server/test/application/controllerFailSafe.test.js`).
