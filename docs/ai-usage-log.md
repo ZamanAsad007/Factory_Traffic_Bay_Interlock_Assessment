@@ -11,3 +11,8 @@ This file records AI assistance used across development phases for transparency 
 - Added pure domain constants and junction config validation (`server/src/domain/constants.js`, `server/src/domain/junctionConfig.js`).
 - Implemented clearance-cycle reducer (`server/src/domain/stateMachine.js`) and safety invariant checkers (`server/src/domain/invariants.js`).
 - Added unit tests covering config validation, clearance cycles, conflicting greens, and forbidden direct transitions.
+
+## Phase 2 (`feat/phase-scoring-and-starvation-protection`)
+- Added set-backed `VehicleQueue` model with priority weights and wait-time stats (`server/src/domain/vehicleQueue.js`).
+- Implemented deterministic phase scoring, hysteresis, min/max green, and starvation protection (`server/src/domain/scheduler.js`), integrated into `stateMachine.js`.
+- Added scheduler determinism, hysteresis, idle-junction, and starvation tests (`server/test/domain/scheduler.test.js`).
