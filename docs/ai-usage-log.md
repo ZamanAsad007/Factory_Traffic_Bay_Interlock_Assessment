@@ -71,3 +71,9 @@ This file records AI assistance used across development phases for transparency 
 - Implemented `BOOT_RECOVERY` reducer path (`stateMachine.js`), `bootRecovery.js`, and automatic `hydrateFromRepo` recovery forcing `ALL_RED` + ACK gate while abandoning `PENDING` commands and clearing `MANUAL` locks (`Section 5.12`).
 - Added crash-recovery tests (`crashRecovery.test.js`) simulating mid-YELLOW, mid-ALL_RED, DEGRADED, and silent-controller restarts.
 - Added seeded 10,000-event invariant fuzz test (`invariantsFuzz.test.js`) and helper CLI scripts (`scripts/stress-test.mjs`, `scripts/simulate-crash.mjs`).
+
+
+## Phase 13 (`docs/readme-api-collection-and-handoff`)
+- Added Postman API collection (`docs/api/factory-interlock.postman_collection.json`) and local environment (`docs/api/local.postman_environment.json`) using `{{baseUrl}}` and `{{junctionId}}` variables only.
+- Wrote `README.md` covering all six mandatory sections (Architecture & Concurrency Strategy, Scheduling & State Machine, Crash Recovery Protocol, Assumptions / Questions / Requirement Issues, Implementation Status & Next Steps, and AI / Tool Usage).
+- Executed full verification checklist (`npm test`, Vite production build, live `SIGKILL` crash test, secret scan, and remote branch/tag audit).

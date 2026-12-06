@@ -1,0 +1,201 @@
+{
+  "info": {
+    "name": "Factory Traffic & Bay Interlock API",
+    "description": "Postman v2.1 collection for the Factory Floor Traffic & Bay Interlock System. Uses collection variables ({{baseUrl}}, {{junctionId}}) with no hardcoded hosts or credentials.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:4000"
+    },
+    {
+      "key": "junctionId",
+      "value": "A"
+    }
+  ],
+  "item": [
+    {
+      "name": "Health Check",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/health",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "health"]
+        }
+      }
+    },
+    {
+      "name": "List Junctions",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/junctions",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "junctions"]
+        }
+      }
+    },
+    {
+      "name": "Create Junction",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"id\": \"B\",\n  \"name\": \"Junction B\",\n  \"phases\": [\n    { \"id\": \"NS\", \"directions\": [\"NORTH\", \"SOUTH\"] },\n    { \"id\": \"EW\", \"directions\": [\"EAST\", \"WEST\"] }\n  ]\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/junctions",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "junctions"]
+        }
+      }
+    },
+    {
+      "name": "Get Junction Snapshot",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/junctions/{{junctionId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "junctions", "{{junctionId}}"]
+        }
+      }
+    },
+    {
+      "name": "Ingest Telemetry - Vehicle Arrived",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"event_id\": \"evt-{{$guid}}\",\n  \"event_type\": \"VEHICLE_ARRIVED\",\n  \"junction_id\": \"{{junctionId}}\",\n  \"direction\": \"EAST\",\n  \"vehicle_id\": \"FK-102\",\n  \"vehicle_type\": \"FORKLIFT\",\n  \"sequence_no\": 1,\n  \"timestamp\": \"{{$isoTimestamp}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/telemetry/events",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "telemetry", "events"]
+        }
+      }
+    },
+    {
+      "name": "Ingest Telemetry - Vehicle Cleared",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"event_id\": \"evt-{{$guid}}\",\n  \"event_type\": \"VEHICLE_CLEARED\",\n  \"junction_id\": \"{{junctionId}}\",\n  \"direction\": \"EAST\",\n  \"vehicle_id\": \"FK-102\",\n  \"vehicle_type\": \"FORKLIFT\",\n  \"sequence_no\": 2,\n  \"timestamp\": \"{{$isoTimestamp}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/telemetry/events",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "telemetry", "events"]
+        }
+      }
+    },
+    {
+      "name": "Ingest Telemetry - Emergency Arrived",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"event_id\": \"evt-em-{{$guid}}\",\n  \"event_type\": \"VEHICLE_ARRIVED\",\n  \"junction_id\": \"{{junctionId}}\",\n  \"direction\": \"SOUTH\",\n  \"vehicle_id\": \"AMB-1\",\n  \"vehicle_type\": \"EMERGENCY\",\n  \"sequence_no\": 1,\n  \"timestamp\": \"{{$isoTimestamp}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/telemetry/events",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "telemetry", "events"]
+        }
+      }
+    },
+    {
+      "name": "Submit Command - Manual Green Request",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"type\": \"MANUAL_GREEN_REQUEST\",\n  \"direction\": \"EAST\",\n  \"duration_sec\": 60,\n  \"operator_id\": \"operator-1\",\n  \"command_id\": \"cmd-{{$guid}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/junctions/{{junctionId}}/commands",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "junctions", "{{junctionId}}", "commands"]
+        }
+      }
+    },
+    {
+      "name": "Submit Command - Return to Automatic",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"type\": \"RETURN_TO_AUTOMATIC\",\n  \"operator_id\": \"operator-1\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/junctions/{{junctionId}}/commands",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "junctions", "{{junctionId}}", "commands"]
+        }
+      }
+    },
+    {
+      "name": "Get Filterable Audit History",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/junctions/{{junctionId}}/history?limit=50",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "junctions", "{{junctionId}}", "history"],
+          "query": [
+            { "key": "limit", "value": "50" },
+            { "key": "type", "value": "", "disabled": true },
+            { "key": "direction", "value": "", "disabled": true },
+            { "key": "mode", "value": "", "disabled": true }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Set Controller Simulator Behavior",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"junction_id\": \"{{junctionId}}\",\n  \"behavior\": \"MANUAL_ACK\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/controller/behavior",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "controller", "behavior"]
+        }
+      }
+    },
+    {
+      "name": "Simulate Controller ACK / NACK / OFFLINE",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"junction_id\": \"{{junctionId}}\",\n  \"result\": \"ACK\",\n  \"delay_ms\": 0\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/controller/ack",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "controller", "ack"]
+        }
+      }
+    }
+  ]
+}
