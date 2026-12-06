@@ -226,6 +226,33 @@ export function SimulationPanel({ snapshot, isBackendOffline }) {
   const controllerBusy =
     controllerAckMutation.isPending || controllerBehaviorMutation.isPending || isBackendOffline;
 
+  const isInClearance = snapshot.stage !== 'GREEN';
+  const isAwaitingAck = snapshot.stage_status === 'AWAITING_ACK';
+  const manualRequestDisabled =
+    commandBusy ||
+    snapshot.mode === 'EMERGENCY' ||
+    snapshot.mode === 'DEGRADED' ||
+    isAwaitingAck;
+  const returnToAutoDisabled =
+    commandBusy ||
+    snapshot.mode === 'AUTOMATIC' ||
+    snapshot.mode === 'EMERGENCY' ||
+    (snapshot.mode === 'DEGRADED' && snapshot.controller?.status === 'OFFLINE');
+
+  let manualHint = null;
+  if (snapshot.mode === 'EMERGENCY') {
+    manualHint = 'Manual override blocked while EMERGENCY preemption is active.';
+  } else if (snapshot.mode === 'DEGRADED') {
+    manualHint =
+      snapshot.controller?.status === 'OFFLINE'
+        ? 'DEGRADED (controller OFFLINE): restore controller before recovering.'
+        : 'DEGRADED: use "Return to Automatic" to recover safely via ALL_RED.';
+  } else if (isAwaitingAck) {
+    manualHint = `Awaiting controller ACK for ${snapshot.stage}…`;
+  } else if (isInClearance) {
+    manualHint = `Clearance in progress (${snapshot.stage}) — requests retarget next phase without shortening clearance.`;
+  }
+
   return (
     <section className="panel" aria-label="Operator control and simulation panel">
       <div className="panel-header">
@@ -281,10 +308,10 @@ export function SimulationPanel({ snapshot, isBackendOffline }) {
 
           <div className="btn-row">
             <button type="submit" className="btn btn-primary" disabled={telemetryBusy}>
-              Vehicle Arrived
+              {telemetryMutation.isPending ? 'Sending…' : 'Vehicle Arrived'}
             </button>
             <button type="button" className="btn" disabled={telemetryBusy} onClick={handleClear}>
-              Vehicle Cleared
+              {telemetryMutation.isPending ? 'Sending…' : 'Vehicle Cleared'}
             </button>
             <button
               type="button"
@@ -292,7 +319,7 @@ export function SimulationPanel({ snapshot, isBackendOffline }) {
               disabled={telemetryBusy}
               onClick={handleDispatchEmergency}
             >
-              Dispatch Emergency ({direction})
+              {telemetryMutation.isPending ? 'Dispatching…' : `Dispatch Emergency (${direction})`}
             </button>
             {waitingEmergencies.length > 0 && (
               <button
@@ -350,18 +377,27 @@ export function SimulationPanel({ snapshot, isBackendOffline }) {
           </div>
 
           <div className="btn-row">
-            <button type="submit" className="btn btn-primary" disabled={commandBusy}>
-              Request Manual Green
+            <button type="submit" className="btn btn-primary" disabled={manualRequestDisabled}>
+              {commandMutation.isPending ? 'Requesting…' : 'Request Manual Green'}
             </button>
             <button
               type="button"
               className="btn btn-success"
-              disabled={commandBusy}
+              disabled={returnToAutoDisabled}
               onClick={handleReturnToAuto}
             >
-              Return to Automatic
+              {commandMutation.isPending
+                ? 'Updating…'
+                : snapshot.mode === 'DEGRADED'
+                  ? 'Recover to Automatic'
+                  : 'Return to Automatic'}
             </button>
           </div>
+          {manualHint && (
+            <p className="empty-note" style={{ marginTop: '8px', marginBottom: 0 }}>
+              {manualHint}
+            </p>
+          )}
         </form>
 
         <div className="sim-section">
