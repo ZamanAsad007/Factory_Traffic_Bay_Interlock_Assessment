@@ -2,6 +2,7 @@ import cors from 'cors';
 import express from 'express';
 import { errorHandlerMiddleware, notFoundMiddleware } from './errors.js';
 import { createHealthRouter } from './routes/health.js';
+import { createJunctionsRouter } from './routes/junctions.js';
 import { createTelemetryRouter } from './routes/telemetry.js';
 
 /**
@@ -10,11 +11,13 @@ import { createTelemetryRouter } from './routes/telemetry.js';
  *
  * @param {Object} deps
  * @param {{ now: () => number }} deps.clock
+ * @param {import('../../application/junctionManager.js').JunctionManager} [deps.junctionManager]
  * @param {import('../../application/telemetryService.js').TelemetryService} [deps.telemetryService]
  * @param {string} [deps.corsOrigin]
  */
 export function createApp({
   clock,
+  junctionManager = null,
   telemetryService = null,
   corsOrigin = 'http://localhost:5173',
 }) {
@@ -32,6 +35,9 @@ export function createApp({
   app.use('/api', createHealthRouter({ clock }));
   if (telemetryService) {
     app.use('/api', createTelemetryRouter({ telemetryService }));
+  }
+  if (junctionManager) {
+    app.use('/api', createJunctionsRouter({ junctionManager }));
   }
 
   app.use(notFoundMiddleware);
