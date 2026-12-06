@@ -2,6 +2,7 @@ import {
   AUDIT_TYPES,
   CONTROLLER_RESULTS,
   CONTROLLER_STATUS,
+  DEGRADED_REASONS,
   EFFECTS,
   EVENTS,
   MODES,
@@ -10,6 +11,7 @@ import {
   STAGE_STATUS,
   TIMER_KINDS,
 } from './constants.js';
+import { assertSafeTransition, InvariantViolationError } from './invariants.js';
 import { findPhaseById, getConfiguredDirections } from './junctionConfig.js';
 
 /**
@@ -433,32 +435,126 @@ function handleTimerTick(state, ctx) {
   return { state, effects: nextEffects, audit: [] };
 }
 
+function forceDegradedOnInvariantViolation(prevState, error, ctx) {
+  const { now, config } = ctx;
+  const version = prevState.version + 1;
+  const commandId = makeCommandId(prevState.junctionId, version);
+  const desiredSignals = buildAllRedSignals(config);
+
+  const nextState = {
+    ...prevState,
+    version,
+    mode: MODES.DEGRADED,
+    stage: STAGES.ALL_RED,
+    activePhase: null,
+    nextPhase: null,
+    stageStatus: STAGE_STATUS.AWAITING_ACK,
+    stageConfirmedAt: null,
+    stageDeadlineAt: null,
+    desiredSignals,
+    controller: {
+      ...prevState.controller,
+      pendingCommandId: commandId,
+    },
+    manual: null,
+    emergency: null,
+    degradedReason: DEGRADED_REASONS.INVARIANT_VIOLATION,
+  };
+
+  const effects = [
+    { type: EFFECTS.CANCEL_TIMER, junctionId: prevState.junctionId, kind: TIMER_KINDS.STAGE },
+    { type: EFFECTS.CANCEL_TIMER, junctionId: prevState.junctionId, kind: TIMER_KINDS.TICK },
+    { type: EFFECTS.CANCEL_TIMER, junctionId: prevState.junctionId, kind: TIMER_KINDS.MANUAL_EXPIRY },
+    { type: EFFECTS.CANCEL_TIMER, junctionId: prevState.junctionId, kind: TIMER_KINDS.EMERGENCY_MAX_HOLD },
+    {
+      type: EFFECTS.SEND_CONTROLLER_COMMAND,
+      junctionId: prevState.junctionId,
+      commandId,
+      desiredSignals,
+    },
+    {
+      type: EFFECTS.SET_TIMER,
+      junctionId: prevState.junctionId,
+      kind: TIMER_KINDS.ACK_TIMEOUT,
+      at: now + config.timings.ackTimeoutMs,
+      commandId,
+    },
+  ];
+
+  const audit = [
+    {
+      ts: now,
+      junctionId: prevState.junctionId,
+      type: AUDIT_TYPES.INVARIANT_VIOLATION,
+      direction: null,
+      mode: MODES.DEGRADED,
+      actor: 'system',
+      details: {
+        invariant: error.invariant ?? 'UNKNOWN',
+        message: error.message,
+      },
+    },
+    {
+      ts: now,
+      junctionId: prevState.junctionId,
+      type: AUDIT_TYPES.DEGRADED_ENTERED,
+      direction: null,
+      mode: MODES.DEGRADED,
+      actor: 'system',
+      details: { reason: DEGRADED_REASONS.INVARIANT_VIOLATION },
+    },
+  ];
+
+  return { state: nextState, effects, audit };
+}
+
 /**
  * Pure state machine reducer for a single junction.
  *
  * @param {JunctionState} state
  * @param {Object} event
- * @param {{ now: number, config: import('./junctionConfig.js').JunctionConfig, queues?: any, decidePhaseSwitch?: Function }} ctx
+ * @param {{ now: number, config: import('./junctionConfig.js').JunctionConfig, queues?: any, decidePhaseSwitch?: Function, throwOnInvariantViolation?: boolean }} ctx
  * @returns {{ state: JunctionState, effects: Array<Object>, audit: Array<Object> }}
  */
 export function reduce(state, event, ctx) {
+  let result;
   switch (event.type) {
     case EVENTS.CONTROLLER_REPORT:
-      return handleControllerReport(state, event, ctx);
+      result = handleControllerReport(state, event, ctx);
+      break;
     case EVENTS.TIMER_STAGE:
-      return handleTimerStage(state, ctx);
+      result = handleTimerStage(state, ctx);
+      break;
     case EVENTS.TIMER_TICK:
-      return handleTimerTick(state, ctx);
+      result = handleTimerTick(state, ctx);
+      break;
     case EVENTS.TELEMETRY_APPLIED: {
       if (typeof ctx.decidePhaseSwitch === 'function' && state.stage === STAGES.GREEN) {
         const targetPhase = ctx.decidePhaseSwitch(state, ctx);
         if (targetPhase && targetPhase !== state.activePhase) {
-          return requestPhaseSwitch(state, targetPhase, ctx);
+          result = requestPhaseSwitch(state, targetPhase, ctx);
+          break;
         }
       }
-      return { state, effects: [], audit: [] };
+      result = { state, effects: [], audit: [] };
+      break;
     }
     default:
-      return { state, effects: [], audit: [] };
+      result = { state, effects: [], audit: [] };
   }
+
+  try {
+    assertSafeTransition(state, result.state, {
+      now: ctx.now,
+      config: ctx.config,
+      queues: ctx.queues,
+    });
+  } catch (err) {
+    if (err instanceof InvariantViolationError && !ctx.throwOnInvariantViolation) {
+      return forceDegradedOnInvariantViolation(state, err, ctx);
+    }
+    throw err;
+  }
+
+  return result;
 }
