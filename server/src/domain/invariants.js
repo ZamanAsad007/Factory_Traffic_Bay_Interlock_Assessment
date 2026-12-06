@@ -98,7 +98,7 @@ export function assertNonNegativeQueues(queues, config) {
  * @param {import('./stateMachine.js').JunctionState} nextState
  * @param {{ now: number, config: import('./junctionConfig.js').JunctionConfig }} ctx
  */
-export function assertLegalStageTransition(prevState, nextState, { now, config }) {
+export function assertLegalStageTransition(prevState, nextState, { now, config, isBootRecovery = false }) {
   if (!prevState) return;
 
   // Entering or staying DEGRADED forces ALL_RED fail-safe.
@@ -114,7 +114,13 @@ export function assertLegalStageTransition(prevState, nextState, { now, config }
   }
 
   // Boot recovery forces ALL_RED from any stage (Section 5.12).
-  if (nextState.isBootRecovery) {
+  if (isBootRecovery || nextState.isBootRecovery) {
+    if (nextState.stage !== STAGES.ALL_RED) {
+      throw new InvariantViolationError(
+        `BOOT_RECOVERY must force ALL_RED, got ${nextState.stage}`,
+        'BOOT_RECOVERY_ALL_RED',
+      );
+    }
     return;
   }
 

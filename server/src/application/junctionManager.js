@@ -3,6 +3,7 @@ import { validateJunctionConfig } from '../domain/junctionConfig.js';
 import { bootstrapJunctionState } from '../domain/stateMachine.js';
 import { JunctionExistsError } from '../infrastructure/sqliteRepository.js';
 import { parseJunctionCommand } from '../transport/http/schemas/commandSchema.js';
+import { recoverJunctionOnBoot } from './bootRecovery.js';
 import { ConflictError, NotFoundError, ValidationError } from './errors.js';
 import { JunctionActor } from './junctionActor.js';
 
@@ -33,10 +34,14 @@ export class JunctionManager {
   }
 
   /**
-   * Hydrate all persisted junctions from SQLite into in-memory actors and re-arm active timers.
+   * Hydrate all persisted junctions from SQLite into in-memory actors.
+   * By default (`recover: true`), executes the Section 5.12 boot recovery protocol
+   * forcing ALL_RED + ACK gate before resuming.
+   *
+   * @param {{ recover?: boolean }} [options]
    * @returns {string[]} hydrated junction IDs
    */
-  hydrateFromRepo() {
+  hydrateFromRepo({ recover = true } = {}) {
     this.actors.clear();
     const bundles = this.repo.loadAllJunctionBundles();
     const now = this.clock.now();
@@ -54,7 +59,16 @@ export class JunctionManager {
         throwOnInvariantViolation: this.throwOnInvariantViolation,
       });
       this.actors.set(bundle.config.id, actor);
-      this._rearmTimersForState(actor, now);
+      if (recover) {
+        const effects = recoverJunctionOnBoot({
+          repo: this.repo,
+          clock: this.clock,
+          actor,
+        });
+        actor.runEffects(effects);
+      } else {
+        this._rearmTimersForState(actor, now);
+      }
     }
 
     return Array.from(this.actors.keys());

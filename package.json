@@ -13,7 +13,9 @@
     "test": "npm --workspace=server test",
     "dev": "concurrently -n server,web -c blue,green \"npm --workspace=server run dev\" \"npm --workspace=web run dev\"",
     "dev:server": "npm --workspace=server run dev",
-    "dev:web": "npm --workspace=web run dev"
+    "dev:web": "npm --workspace=web run dev",
+    "test:stress": "node scripts/stress-test.mjs",
+    "test:crash": "node scripts/simulate-crash.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"
